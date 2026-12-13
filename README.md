@@ -1,16 +1,28 @@
-## Hi there 👋
+# The Silverwing Bar website
 
-<!--
-**SilverwingBar/SilverwingBar** is a ✨ _special_ ✨ repository because its `README.md` (this file) appears on your GitHub profile.
+The website plus online kids party booking with a £50 deposit.
 
-Here are some ideas to get you started:
+## How booking works
+1. The customer picks a free Saturday or Sunday on the website. Dates come from the bar's Google Calendar: anything already in the calendar blocks that time.
+2. They choose a start time (12pm to 4pm) and length (2 to 4 hours, finishing by 6pm). The price is shown at £35 an hour.
+3. They enter their details and pay the £50 deposit by card on Stripe's secure payment page.
+4. While they pay, the date shows in the calendar as "HOLD - awaiting deposit". If they don't pay within 30 minutes, the hold is removed.
+5. Once paid, the calendar event becomes "Kids party - [child] - DEPOSIT PAID" with all their details and the balance due.
+6. Only one kids party can be booked per day.
 
-- 🔭 I’m currently working on ...
-- 🌱 I’m currently learning ...
-- 👯 I’m looking to collaborate on ...
-- 🤔 I’m looking for help with ...
-- 💬 Ask me about ...
-- 📫 How to reach me: ...
-- 😄 Pronouns: ...
-- ⚡ Fun fact: ...
--->
+## Settings (environment variables)
+| Name | What it is |
+|---|---|
+| SITE_URL | The website address, e.g. https://www.silverwingbar.co.uk |
+| GOOGLE_CALENDAR_ID | The calendar's ID (Google Calendar > Settings > Integrate calendar) |
+| GOOGLE_SERVICE_ACCOUNT_JSON | The key file for the Google service account, pasted in whole |
+| STRIPE_SECRET_KEY | From the Stripe dashboard > Developers > API keys |
+| STRIPE_WEBHOOK_SECRET | From the Stripe webhook pointing at SITE_URL/api/stripe/webhook (events: checkout.session.completed, checkout.session.expired) |
+
+Optional booking rules (defaults in brackets): PARTY_DAYS (6,0 = Sat, Sun), PARTY_STARTS (12,13,14,15,16), PARTY_MIN_HOURS (2), PARTY_MAX_HOURS (4), PARTY_LATEST_FINISH (18), PARTY_PRICE_PER_HOUR (35), PARTY_DEPOSIT (50), PARTY_MIN_DAYS_AHEAD (7), PARTY_MAX_DAYS_AHEAD (180), PARTY_MAX_GUESTS (120).
+
+If any of the main settings are missing, the site still works and the booking box tells people to call instead.
+
+## Running
+- `npm install` then `npm start`
+- Test mode with a pretend calendar and payments: `MOCK=1 npm start`, then `node test.js` (needs Playwright) runs a full booking test.

@@ -1,0 +1,15 @@
+{
+  "name": "silverwing-bar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Silverwing Bar website with kids party booking",
+  "main": "server.js",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "dependencies": {
+    "express": "5.1.0",
+    "google-auth-library": "9.15.1",
+    "stripe": "17.7.0"
+  }
+}

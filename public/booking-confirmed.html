@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booking confirmed | The Silverwing Bar</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Lato:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#173a2b;color:#fff;font:17px/1.6 Lato,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px 16px}
+main{background:#fff;color:#18211c;border-radius:18px;border:3px solid #c9a04a;max-width:560px;width:100%;padding:clamp(22px,5vw,40px)}
+h1{font:700 clamp(30px,6vw,42px)/1.1 "Playfair Display",Georgia,serif;color:#a87d1c;margin:0 0 12px}
+.sum{background:#173a2b;color:#fff;border-radius:12px;padding:16px 18px;display:grid;gap:4px;margin:18px 0}
+.sum b{color:#c9a04a}
+a.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;border-radius:10px;background:#c9a04a;color:#173a2b;font-weight:700;text-decoration:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Your party is booked!</h1>
+  <p id="msg">Thank you. Your deposit has been paid and your date is secured.</p>
+  <div class="sum" id="sum" hidden></div>
+  <p>A receipt has been emailed to you. If you need to change anything, call us on <b>0131 443 3599</b> or message us on Facebook.</p>
+  <p><a class="btn" href="/">Back to The Silverwing Bar</a></p>
+</main>
+<script>
+{
+const id=new URLSearchParams(location.search).get('session');
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+if(id)fetch('/api/booking?session='+encodeURIComponent(id)).then(r=>r.ok?r.json():null).then(b=>{
+  if(!b)return;
+  const el=document.getElementById('sum');el.hidden=false;
+  el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> · Balance on the day: <b>£${esc(b.balance)}</b></span>`;
+}).catch(()=>{});
+}
+</script>
+</body>
+</html>
