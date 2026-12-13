@@ -380,7 +380,12 @@ app.get('/api/booking', async (req, res) => {
   } catch (e) { res.status(404).json({ error: 'Booking not found' }); }
 });
 
-app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: '1h' }));
+app.use(express.static(path.join(__dirname, 'public'), {
+  extensions: ['html'],
+  maxAge: '1h',
+  // Pages are always re-checked so updates show straight away; photos can be cached for an hour
+  setHeaders: (res, file) => { if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); },
+}));
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   app.listen(PORT, () => console.log(`Silverwing site on ${SITE_URL}${MOCK ? ' (TEST MODE: pretend calendar and payments)' : ''}`));
