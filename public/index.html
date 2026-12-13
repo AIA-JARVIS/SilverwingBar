@@ -295,7 +295,7 @@ form .btn{grid-column:1/-1;justify-self:start}
     <div>
       <h2>Kids parties</h2>
       <p>Book your child's party online. Pick a free date, choose your times and secure it with a deposit.</p>
-      <div class="price"><div><b>£35</b>per hour</div><div><b>£50</b>deposit to secure your date</div></div>
+      <div class="price"><div><b>£50</b>deposit to secure your date</div></div>
       <ol class="steps"><li>Choose a free date and start time</li><li>Pick how many hours you need</li><li>Fill in your details and pay the £50 deposit by card</li><li>The rest of the hire is paid on the day</li></ol>
       <p style="margin-top:18px">Booking for something other than a kids party? Use the <a href="#function-suite"><b>function suite enquiry</b></a> instead.</p>
     </div>
@@ -588,10 +588,10 @@ function kPickStart(s){
   $('kHours').innerHTML=h;$('kSum').hidden=true;$('kForm').hidden=true;
 }
 function kPickHours(n){
-  K.hours=n;const r=K.cfg.rules,t=n*r.perHour,bal=Math.max(t-r.deposit,0);
+  K.hours=n;const r=K.cfg.rules;
   document.querySelectorAll('#kHours button').forEach(b=>b.classList.toggle('sel',+b.dataset.h===n));
   $('kSum').hidden=false;
-  $('kSum').innerHTML=`<span>${longDate(K.date)}, ${fh(K.start)} to ${fh(K.start+n)}</span><span>Hire: <b>£${t}</b> (${n} hours at £${r.perHour})</span><span>Pay now: <b>£${r.deposit} deposit</b> · Balance on the day: <b>£${bal}</b></span>`;
+  $('kSum').innerHTML=`<span>${longDate(K.date)}, ${fh(K.start)} to ${fh(K.start+n)}</span><span>${n} hours</span><span>Pay now: <b>£${r.deposit} deposit</b> · The rest is paid on the day</span>`;
   $('kForm').hidden=false;$('kPay').textContent=`Pay £${r.deposit} deposit`;
 }
 if($('kbox')){

@@ -29,7 +29,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&
 if(id)fetch('/api/booking?session='+encodeURIComponent(id)).then(r=>r.ok?r.json():null).then(b=>{
   if(!b)return;
   const el=document.getElementById('sum');el.hidden=false;
-  el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> · Balance on the day: <b>£${esc(b.balance)}</b></span>`;
+  el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> · The rest is paid on the day</span>`;
 }).catch(()=>{});
 }
 </script>

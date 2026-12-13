@@ -196,7 +196,7 @@ app.get('/api/config', (req, res) => {
   res.json({
     enabled: calendar.ready() && paymentsReady(),
     mock: MOCK,
-    rules: { days: RULES.days, starts: RULES.starts, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, perHour: RULES.perHour, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
+    rules: { days: RULES.days, starts: RULES.starts, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
     today: todayLondon(),
   });
 });
@@ -282,7 +282,7 @@ app.post('/api/book', async (req, res) => {
             unit_amount: Math.round(RULES.deposit * 100),
             product_data: {
               name: 'Kids party deposit - The Silverwing Bar',
-              description: `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}. Balance of £${balance} due on the day.`,
+              description: `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}. The rest is paid on the day.`,
             },
           },
         }],
@@ -376,7 +376,7 @@ app.get('/api/booking', async (req, res) => {
     else if (id.startsWith('cs_')) s = await stripe.checkout.sessions.retrieve(id);
     if (!s || s.payment_status !== 'paid') return res.status(404).json({ error: 'Booking not found' });
     const m = s.metadata, start = Number(m.start), hours = Number(m.hours);
-    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, child: m.child, guests: m.guests, total: m.total, deposit: RULES.deposit, balance: m.balance, email: s.customer_email || s.customer_details?.email });
+    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, child: m.child, guests: m.guests, deposit: RULES.deposit, email: s.customer_email || s.customer_details?.email });
   } catch (e) { res.status(404).json({ error: 'Booking not found' }); }
 });
 
