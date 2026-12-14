@@ -142,7 +142,7 @@ nav a:hover{background:var(--green2);color:#fff}
   <div class="wrap hgrid">
     <div>
       <h2>Opening hours</h2>
-      <p>Open seven days a week, from breakfast-time doors on weekdays and Saturdays through to last orders at night. Late finish on Fridays and Saturdays.</p>
+      <p>Open seven days a week, from breakfast-time doors on weekdays and Saturdays through to last orders at night. Late finish on Saturdays.</p>
       <p style="margin-top:20px"><a class="btn" href="tel:01314433599">0131 443 3599</a></p>
     </div>
     <div>
@@ -422,7 +422,7 @@ dialog button{min-width:44px;min-height:44px;border-radius:999px;border:2px soli
       </div>
       <div class="card">
         <h3>Hours</h3>
-        <p>Mon to Thu: 9am to 11pm<br>Fri and Sat: 9am to midnight<br>Sun: 11am to 11pm</p>
+        <p>Mon to Fri: 9am to 11pm<br>Sat: 9am to midnight<br>Sun: 11am to 11pm</p>
         <a class="btn ghost" href="#hours">Full opening hours</a>
       </div>
       <div class="card">
@@ -455,7 +455,7 @@ footer .logo{color:#fff}
 <script>
 {
 const hours=[ // index 0 = Sunday; open/close in hours (24 = midnight)
-  ['Sunday',11,23],['Monday',9,23],['Tuesday',9,23],['Wednesday',9,23],['Thursday',9,23],['Friday',9,24],['Saturday',9,24]];
+  ['Sunday',11,23],['Monday',9,23],['Tuesday',9,23],['Wednesday',9,23],['Thursday',9,23],['Friday',9,23],['Saturday',9,24]];
 const fmt=h=>h===24?'Midnight':h===12?'Noon':(h>12?h-12+'pm':h+'am');
 const order=[1,2,3,4,5,6,0];
 const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Europe/London'}));
