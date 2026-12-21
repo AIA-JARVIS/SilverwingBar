@@ -275,7 +275,9 @@ app.post('/api/book', async (req, res) => {
       mockSessions.set(id, { id, metadata: meta, customer_email: email, status: 'open' });
       url = `${SITE_URL}/mock-checkout?session=${id}`;
     } else {
-      const session = await stripe.checkout.sessions.create({
+      let session;
+      try {
+      session = await stripe.checkout.sessions.create({
         mode: 'payment',
         customer_email: email,
         line_items: [{
@@ -295,6 +297,11 @@ app.post('/api/book', async (req, res) => {
         success_url: `${SITE_URL}/booking-confirmed.html?session={CHECKOUT_SESSION_ID}`,
         cancel_url: `${SITE_URL}/api/book/cancel?session={CHECKOUT_SESSION_ID}`,
       });
+      } catch (e) {
+        // Stripe refused: free the date straight away instead of leaving the hold in the calendar
+        await calendar.remove(ev.id).catch(() => {});
+        throw e;
+      }
       await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', session: session.id } } });
       url = session.url;
     }
