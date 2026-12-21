@@ -562,6 +562,12 @@ async function kInit(){
   $('kNote').textContent=r.days.map(d=>['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][d]).join(' and ')+`, booked at least ${r.minDaysAhead} days ahead`;
   const first=new Date(K.cfg.today+'T12:00:00');first.setDate(first.getDate()+r.minDaysAhead);
   K.month=new Date(first.getFullYear(),first.getMonth(),1);
+  // Open on the first month that has a free date (look up to 3 months ahead)
+  for(let i=0;i<3;i++){
+    const key=`${K.month.getFullYear()}-${String(K.month.getMonth()+1).padStart(2,'0')}`;
+    try{const d=await kLoad(key);if(Object.values(d).some(x=>Object.keys(x).length))break}catch(e){break}
+    K.month=new Date(K.month.getFullYear(),K.month.getMonth()+1,1);
+  }
   kMonth();
 }
 async function kLoad(key){
