@@ -107,15 +107,17 @@ check(Math.min(...Object.keys(aav.starts).map(Number)) === 17, 'After a 12-3pm k
 // Book an adult birthday through the screen, question by question
 await pg.click('#tabNew'); await pg.click('#nAgain');
 await pg.click('#wType [data-v="birthday"]');
+check(await pg.isVisible('#st-bday') && !(await pg.isVisible('#st-date')) && (await pg.textContent('#st-bday .q')).startsWith('2. Which birthday'), 'For a birthday, the next question is "Which birthday is it?" (before the date)');
+await pg.fill('#w-bday', '18'); await pg.click('#st-bday .next');
+check(await pg.isVisible('#wBdayNo') && !(await pg.isVisible('#st-date')), 'An 18th birthday is refused straight away (21st and over only)');
+await pg.fill('#w-bday', '40'); await pg.click('#st-bday .next');
+check(await pg.isVisible('#st-date') && (await pg.textContent('#st-date .q')).startsWith('3.'), '40th: on to the date');
 await pg.fill('#w-date', day); await pg.dispatchEvent('#w-date', 'change'); await pg.waitForSelector('#wStarts [data-s="19.5"]:not([disabled])');
 check((await pg.$$eval('#wStarts button', b => b.map(x => x.textContent))).join() === '7:30pm', 'Birthday parties: only a 7:30pm start is offered');
 await pg.click('#wStarts [data-s="19.5"]');
 check((await pg.$$eval('#wLens button:not([disabled])', b => b.map(x => x.textContent))).pop() === (new Date(day + 'T12:00:00').getDay() === 6 ? 'midnight' : '11pm'), 'Finish times go up to closing');
 await pg.click('#wLens [data-h="23"]');
-check(await pg.isVisible('#wBdayBox'), 'Birthday asks which birthday it is');
-await pg.fill('#w-bday', '18'); await pg.fill('#w-guests', '60'); await pg.click('#st-guests .next');
-check(!(await pg.isVisible('#st-buffet')), 'An 18th birthday is refused (21st and over only)');
-await pg.fill('#w-bday', '40');
+await pg.fill('#w-guests', '60');
 check(!(await pg.isVisible('#wKidBox')), 'No child questions for an adult party');
 await pg.click('#st-guests .next');
 check(await pg.isVisible('#st-buffet') && !(await pg.isVisible('#st-dj')), 'Next question: would they like a buffet?');

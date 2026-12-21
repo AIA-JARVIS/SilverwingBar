@@ -134,6 +134,14 @@ table.price tr.sub td{color:var(--soft);font-weight:600}
       <div id="wOtherBox" hidden><label for="w-other">What is the event?</label><input id="w-other" maxlength="40" placeholder="e.g. Engagement party"><button type="button" class="btn sec next" data-next="st-date">Next</button></div>
     </section>
 
+    <section class="step" id="st-bday" hidden>
+      <p class="q">2. Which birthday is it?</p>
+      <input id="w-bday" type="number" inputmode="numeric" min="1" max="120" placeholder="e.g. 40">
+      <p class="small">We only take birthday parties for 21st birthdays and over.</p>
+      <p class="alert" id="wBdayNo" hidden>Sorry, we only take birthday parties for 21st birthdays and over. (Kids parties are for up to the 12th birthday.)</p>
+      <button type="button" class="btn sec next" data-next="bday">Next</button>
+    </section>
+
     <section class="step" id="st-date" hidden>
       <p class="q">2. What date?</p>
       <input type="date" id="w-date">
@@ -153,7 +161,6 @@ table.price tr.sub td{color:var(--soft);font-weight:600}
         <div><label for="w-child">Child's name</label><input id="w-child" autocomplete="off"></div>
         <div><label for="w-age">Age they're turning</label><select id="w-age"><option value="">Choose</option></select></div>
       </div></div>
-      <div id="wBdayBox" hidden><label for="w-bday">Which birthday is it? (21st and over only)</label><input id="w-bday" type="number" inputmode="numeric" min="21" max="120" placeholder="e.g. 40"></div>
       <label for="w-guests" id="wGuestsLabel">How many guests?</label><input id="w-guests" type="number" inputmode="numeric" min="1" max="120">
       <button type="button" class="btn sec next" data-next="guests">Next</button>
     </section>
@@ -289,7 +296,7 @@ $('tabNew').addEventListener('click',()=>tab(true));
 function tab(n){$('tabList').setAttribute('aria-selected',!n);$('tabNew').setAttribute('aria-selected',n);$('listView').hidden=n;$('newView').hidden=!n;if(!n)load();else initNew()}
 async function initNew(){if(!cfg){const c=await fetch('/api/config').then(r=>r.json());cfg=c.rules;cfg.today=c.today;PR.kidsHour=cfg.perHour;PR.kidsDep=cfg.deposit}}
 const isKids=()=>W.type==='kids', isFuneral=()=>W.type==='funeral';
-const order=()=>ORDER[isKids()?'kids':'adult'];
+const order=()=>{const o=ORDER[isKids()?'kids':'adult'];return W.type==='birthday'?['st-type','st-bday',...o.slice(1)]:o};
 const label=()=>W.type==='other'?($('w-other').value.trim()||'Party'):W.type==='birthday'&&+$('w-bday').value>=21?`${ordinal(+$('w-bday').value)} birthday party`:LABEL[W.type];
 const ymd=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 // show every step up to and including id; hide the ones after it
@@ -302,14 +309,14 @@ $('wType').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(
   const was=W.type;W={type:b.dataset.v};if(was&&(was==='kids')!==isKids()){$('w-date').value='';$('wStarts').innerHTML='';$('wLens').innerHTML=''}
   $('wOtherBox').hidden=W.type!=='other';stepNum();
   // the right questions for this type
-  $('wKidBox').hidden=!isKids();$('wBdayBox').hidden=W.type!=='birthday';$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
+  $('wKidBox').hidden=!isKids();$('wBdayNo').hidden=true;$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
   $('wDoorNote').hidden=isFuneral();
   $('wBuffet').innerHTML=(isFuneral()?[['basic','Basic buffet (£7 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]:[['cold','Cold finger buffet (£8.50 pp)'],['hot','Hot finger buffet (£9.50 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]).map(([v,t])=>`<button type="button" data-v="${v}">${t}</button>`).join('');
   ['wBnBox','wSoupBox','wQdBox','wBuffetNext'].forEach(id=>$(id).hidden=true);$('w-soup').checked=false;$('wDj').querySelectorAll('button').forEach(x=>x.classList.remove('sel'));
   const min=new Date();if(isKids())min.setDate(min.getDate()+(cfg?cfg.minDaysAhead:7));const max=new Date();if(isKids())max.setDate(max.getDate()+(cfg?cfg.maxDaysAhead:180));else max.setFullYear(max.getFullYear()+1);
   $('w-date').min=ymd(min);$('w-date').max=ymd(max);
   $('wDateMsg').textContent=isKids()?`Kids parties can be booked from ${longDate(ymd(min))} (at least ${cfg?cfg.minDaysAhead:7} days ahead).`:W.type==='birthday'?'Birthday parties are for 21st birthdays and over, starting at 7:30pm and finishing by closing.':'Any date from today.';
-  if(W.type==='other'){showTo('st-type');$('w-other').focus()}else{showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'))}
+  if(W.type==='other'){showTo('st-type');$('w-other').focus()}else if(W.type==='birthday'){showTo('st-bday');$('w-bday').focus()}else{showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'))}
 });
 
 // 2. date -> times
@@ -340,7 +347,8 @@ $('wLens').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(
 // Next buttons
 $('wiz').addEventListener('click',e=>{const b=e.target.closest('[data-next]');if(!b)return;const n=b.dataset.next;
   if(n==='st-date'){showTo('st-date');return}
-  if(n==='guests'){const g=+$('w-guests').value;if(isKids()&&!$('w-age').value)return alert('Choose the age they are turning');if(W.type==='birthday'&&!(+$('w-bday').value>=21))return alert('We only take birthday parties for 21st birthdays and over.');if(!(g>=1&&g<=120))return alert('Enter the number of guests (1 to 120)');
+  if(n==='bday'){const a=+$('w-bday').value;if(!(a>=21&&a<=120)){$('wBdayNo').hidden=!(a>0);if(!(a>0))alert('Enter which birthday it is');showTo('st-bday');return}$('wBdayNo').hidden=true;showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'));return}
+  if(n==='guests'){const g=+$('w-guests').value;if(isKids()&&!$('w-age').value)return alert('Choose the age they are turning');if(!(g>=1&&g<=120))return alert('Enter the number of guests (1 to 120)');
     W.guests=g;if(!$('w-bn').value)$('w-bn').value=g;showTo(isKids()?'st-pay':'st-buffet');if(isKids())payChips();return}
   if(n==='buffet'){if(['cold','hot','basic'].includes(W.buf)&&!(+$('w-bn').value>0))return alert('Enter how many people the buffet is for');if(W.buf==='quote'&&!$('w-qd').value.trim())return alert('Describe what they would like so we can quote');showTo('st-dj');return}
   if(n==='cust'){const need=isKids()||!isFuneral()||price().total>0;
