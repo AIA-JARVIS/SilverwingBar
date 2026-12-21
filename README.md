@@ -8,7 +8,7 @@ The website plus online kids party booking with a £50 deposit.
 3. They enter their details and pay the £50 deposit by card on Stripe's secure payment page.
 4. While they pay, the date shows in the calendar as "HOLD - awaiting deposit". If they don't pay within 30 minutes, the hold is removed.
 5. Once paid, the calendar event becomes "Kids party - [child] - DEPOSIT PAID" with all their details and the balance due.
-6. One kids party a day: any event in the calendar on a date blocks that whole date. Customers only see free or booked.
+6. Kids parties are booked by the hour, several a day, with a 2 hour gap between one finishing and the next starting (PARTY_GAP_HOURS). A kids party is one booked online, or any timed calendar entry with "kids party" in its title. Any other calendar entry (a function, an all-day entry) blocks that whole day. Customers only see free or booked.
 7. Kids parties are for up to the 12th birthday. Anything else goes through "Something else" as an email enquiry with no deposit.
 8. When a deposit is paid, the details are emailed to Lisa and the bar.
 

@@ -24,11 +24,12 @@ await openBooking();
 check((await pg.textContent('.warn')).includes('up to the 12th birthday'), 'Warning notice about 12th birthdays is shown');
 check(!(await pg.isVisible('#kForm')) && !(await pg.isVisible('#eForm')), 'Forms stay hidden until a date and time are picked');
 const dates = await pg.$$eval('#kGrid .day7.ok', els => els.map(e => e.dataset.d));
-const [d1, d2, d3, d4] = dates;
+const [d1, d2, d3, d4, d5] = dates;
 log('Free dates:', dates.slice(0, 4).join(', '));
 
+const post = (p, body) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 // 2. Book and pay
-await pg.click(`[data-d="${d1}"]`); await pg.click('#kStarts [data-s="13"]'); await pg.click('#kHours [data-h="3"]');
+await pg.click(`[data-d="${d1}"]`); await pg.click('#kStarts [data-s="12"]'); await pg.click('#kHours [data-h="2"]');
 await fillKids('Sarah', 'smith');
 await pg.click('#kPay'); await pg.waitForTimeout(300);
 check((await pg.textContent('#kErr')).includes('tick the box'), 'Cannot pay without ticking the kids party box');
@@ -41,34 +42,48 @@ check(mail && mail.to.includes('Lisa.coleman1973@yahoo.co.uk') && mail.to.includ
 check(mail && /Mobile: 07700 900123/.test(mail.text) && /Email: sarah@example.com/.test(mail.text) && /turning 6/.test(mail.text), 'Email includes mobile, email and age');
 log('   Email subject:', mail?.subject);
 
-// 3. That whole day is now blocked
+// 3. Same day stays open for another party, 2 hours after the first finishes (12-2pm party -> next from 4pm)
 await openBooking();
-check(!(await pg.$(`[data-d="${d1}"]`)), 'Booked day is blocked');
+check(!!(await pg.$(`[data-d="${d1}"]`)), 'Day with one party still has room for another');
+await pg.click(`[data-d="${d1}"]`);
+const s1 = await pg.$$eval('#kStarts [data-s]:not([disabled])', els => els.map(e => e.dataset.s));
+check(s1.join() === '16', 'Only 4pm is offered after a 12-2pm party (2 hour gap)');
+const sp = await post('/api/book', { date: d1, start: 15, hours: 2, firstName: 'A', lastName: 'Early', email: 'a@b.co', mobile: '07700900123', age: 8, guests: 5, confirm: true });
+check(sp.status === 409, 'A party starting only 1 hour after another finishes is refused');
+const sq = await post('/api/book', { date: d1, start: 16, hours: 2, firstName: 'A', lastName: 'Second', email: 'a@b.co', mobile: '07700900123', age: 8, guests: 5, confirm: true });
+check(sq.status === 200, 'A second party at 4pm on the same day is accepted');
+await openBooking();
+check(!(await pg.$(`[data-d="${d1}"]`)), 'Once the day is full it shows as booked');
 
-// 4. Any other event in the calendar blocks the whole day (timed and all-day)
+// 4. Other events block the whole day; a hand-added "kids party" only blocks its hours plus the gap
 await fetch(B + '/mock/other', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: `${d2}T19:00:00Z`, end: `${d2}T22:00:00Z` }) });
 const next = new Date(d3 + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
 await fetch(B + '/mock/other', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: d3, end: next.toISOString().slice(0, 10), allDay: true }) });
+await fetch(B + '/mock/other', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: `${d4}T12:00:00Z`, end: `${d4}T14:00:00Z`, summary: 'Brown Kids Party' }) });
 await openBooking();
 check(!(await pg.$(`[data-d="${d2}"]`)), 'An evening event blocks the whole day');
 check(!(await pg.$(`[data-d="${d3}"]`)), 'An all-day event blocks the day');
-check(!!(await pg.$(`[data-d="${d4}"]`)), 'Other days stay free');
+check(!!(await pg.$(`[data-d="${d4}"]`)), 'A hand-added kids party leaves the rest of the day free');
+await pg.click(`[data-d="${d4}"]`);
+check((await pg.$$eval('#kStarts [data-s]:not([disabled])', els => els.map(e => e.dataset.s))).join() === '16', 'Hand-added 12-2pm kids party leaves 4pm free');
+await openBooking();
 
 // 5. Abandoned payment frees the date
-await pg.click(`[data-d="${d4}"]`); await pg.click('#kStarts [data-s="12"]'); await pg.click('#kHours [data-h="2"]');
+await pg.click(`[data-d="${d4}"]`); await pg.click('#kStarts [data-s="16"]'); await pg.click('#kHours [data-h="2"]');
 await fillKids('Leah', 'Jones'); await pg.check('#k-confirm'); await pg.click('#kPay'); await pg.waitForURL(/mock-checkout/);
 await pg.click('#back'); await pg.waitForURL(/#kids-parties/);
 check(!(await events()).some(e => e.summary.includes('Jones')), 'Going back from payment frees the date');
 
 // 6. Server rules
-const post = (p, body) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const ok = { date: d4, start: 14, hours: 2, firstName: 'A', lastName: 'B', email: 'a@b.co', mobile: '07700900123', age: 8, guests: 5, confirm: true };
+const ok = { date: d5, start: 12, hours: 2, firstName: 'A', lastName: 'B', email: 'a@b.co', mobile: '07700900123', age: 8, guests: 5, confirm: true };
 let r = await post('/api/book', { ...ok, age: 13 });
 check(r.status === 400 && (await r.json()).error.includes('12th'), 'Age 13 is refused');
 r = await post('/api/book', { ...ok, lastName: '' });
 check(r.status === 400, 'Missing last name is refused');
 const both = await Promise.all([post('/api/book', ok), post('/api/book', ok)]);
-check(both.map(x => x.status).sort().join() === '200,409', 'Two people booking the same day at once: only one gets it');
+check(both.map(x => x.status).sort().join() === '200,409', 'Two people booking the same time at once: only one gets it');
+r = await post('/api/book', { ...ok, start: 14 });
+check(r.status === 409, 'Starting right when another party finishes is refused (needs the 2 hour gap)');
 
 // 7. "Something else" sends an enquiry instead of taking a deposit
 await openBooking();

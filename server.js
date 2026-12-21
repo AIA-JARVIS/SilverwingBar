@@ -28,6 +28,7 @@ export const RULES = {
   minHours: Number(env.PARTY_MIN_HOURS || 2),
   maxHours: Number(env.PARTY_MAX_HOURS || 4),
   latestFinish: Number(env.PARTY_LATEST_FINISH || 18), // must be finished by 6pm
+  gapHours: Number(env.PARTY_GAP_HOURS || 2), // gap between one party finishing and the next starting
   perHour: Number(env.PARTY_PRICE_PER_HOUR || 35), // £ per hour
   deposit: Number(env.PARTY_DEPOSIT || 50), // £ deposit paid online
   minDaysAhead: Number(env.PARTY_MIN_DAYS_AHEAD || 7),
@@ -84,7 +85,7 @@ function googleCalendar() {
   }
   return {
     ready: () => !!auth,
-    // Every event in the range (timed and all-day). Any event blocks its whole day.
+    // Every event in the range (timed and all-day)
     async events(fromIso, toIso) {
       const out = [];
       let pageToken = '';
@@ -97,7 +98,7 @@ function googleCalendar() {
           out.push({
             id: e.id,
             start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date,
-            allDay: !e.start?.dateTime,
+            allDay: !e.start?.dateTime, summary: e.summary || '',
             type: e.extendedProperties?.private?.type, state: e.extendedProperties?.private?.state, created: e.created,
           });
         }
@@ -129,7 +130,7 @@ function mockCalendar() {
     },
     async get(id) { return events.get(id) || null; },
     // Test helper: add an ordinary event (not a kids party), e.g. a function or an all-day entry
-    addOther(start, end, allDay = false) { const id = crypto.randomUUID(); events.set(id, { id, start, end, allDay, summary: 'Other event', created: new Date().toISOString() }); return id; },
+    addOther(start, end, allDay = false, summary = 'Other event') { const id = crypto.randomUUID(); events.set(id, { id, start, end, allDay, summary, created: new Date().toISOString() }); return id; },
     async insert(ev) {
       const id = crypto.randomUUID();
       events.set(id, { id, start: ev.start.dateTime, end: ev.end.dateTime, summary: ev.summary, description: ev.description, type: ev.extendedProperties?.private?.type, state: ev.extendedProperties?.private?.state, created: new Date().toISOString() });
@@ -196,22 +197,51 @@ async function liveEvents(fromIso, toIso) {
   return all.filter(e => !stale.includes(e));
 }
 
-// One kids party a day: any event in the calendar on a date blocks that whole date.
-// Customers only ever see free or not free, never what is booked.
+// Kids parties are booked by the hour, several a day, with a gap (2 hours) between one finishing and the next starting.
+// A kids party = one booked on the website, or any timed entry with "kids party" in its title (e.g. added by hand).
+// Anything else in the calendar (a function, an all-day entry) blocks that whole day.
+// Customers only ever see free times, never what is booked.
+const isKidsParty = e => !e.allDay && (e.type === 'kidsparty' || /kids'?\s*party/i.test(e.summary || ''));
+
+// Minutes after midnight (UK time) on date d; before that day = -Infinity, after = +Infinity
+function minutesOn(d, when) {
+  const t = new Date(when), day = londonDate(t);
+  if (day < d) return -Infinity;
+  if (day > d) return Infinity;
+  const p = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(t);
+  return Number(p.find(x => x.type === 'hour').value) * 60 + Number(p.find(x => x.type === 'minute').value);
+}
+
+// The stretch of date d that event e keeps clear (kids parties: their time plus the gap either side), or null
+function clearZone(e, d) {
+  if (!daysCovered(e).includes(d) && !isKidsParty(e)) return null;
+  if (!isKidsParty(e)) return [-Infinity, Infinity];
+  const gap = RULES.gapHours * 60;
+  const a = minutesOn(d, e.start) - gap, b = minutesOn(d, e.end) + gap;
+  return b > 0 && a < 24 * 60 ? [a, b] : null;
+}
+
+function startsFor(d, events) {
+  const zones = events.map(e => clearZone(e, d)).filter(Boolean);
+  const starts = {};
+  for (const st of RULES.starts) {
+    let longest = 0;
+    for (let h = RULES.minHours; h <= Math.min(RULES.maxHours, RULES.latestFinish - st); h++) {
+      const a = st * 60, b = (st + h) * 60;
+      if (zones.some(([za, zb]) => a < zb && b > za)) break;
+      longest = h;
+    }
+    if (longest >= RULES.minHours) starts[st] = longest; // longest booking that fits from this start time
+  }
+  return starts;
+}
+
 async function availability(fromDate, toDate) {
   const events = await liveEvents(iso(addDays(fromDate, -1), 0), iso(addDays(toDate, 2), 0));
-  const blocked = new Set(events.flatMap(daysCovered));
   const out = {};
   for (let d = fromDate; d <= toDate; d = addDays(d, 1)) {
     if (!bookable(d)) continue;
-    const starts = {};
-    if (!blocked.has(d)) {
-      for (const st of RULES.starts) {
-        const longest = Math.min(RULES.maxHours, RULES.latestFinish - st);
-        if (longest >= RULES.minHours) starts[st] = longest; // longest booking that fits from this start time
-      }
-    }
-    out[d] = starts;
+    out[d] = startsFor(d, events);
   }
   return out;
 }
@@ -317,10 +347,13 @@ app.post('/api/book', async (req, res) => {
     const sameDay = (await liveEvents(iso(addDays(date, -1), 0), iso(addDays(date, 2), 0))).filter(e => daysCovered(e).includes(date));
     const others = sameDay.filter(e => e.id !== ev.id);
     const mine = sameDay.find(e => e.id === ev.id) || { created: new Date().toISOString(), id: ev.id };
-    const beaten = others.some(e => e.type !== 'kidsparty' || e.created < mine.created || (e.created === mine.created && e.id < mine.id));
+    // Only entries that clash with this party's time (including the gap) matter
+    const a = start * 60, b = (start + hours) * 60;
+    const clashes = others.filter(e => { const z = clearZone(e, date); return z && a < z[1] && b > z[0]; });
+    const beaten = clashes.some(e => !isKidsParty(e) || e.created < mine.created || (e.created === mine.created && e.id < mine.id));
     if (beaten) {
       await calendar.remove(ev.id);
-      return res.status(409).json({ error: 'Sorry, that date has just been taken. Please pick another.' });
+      return res.status(409).json({ error: 'Sorry, that time has just been taken. Please pick another.' });
     }
 
     const meta = { eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
@@ -472,7 +505,7 @@ if (MOCK) {
   });
   app.get('/mock/events', (req, res) => res.json([...calendar.store.values()]));
   app.get('/mock/emails', (req, res) => res.json(mockEmails));
-  app.post('/mock/other', express.json(), (req, res) => res.json({ id: calendar.addOther(req.body.start, req.body.end, !!req.body.allDay) }));
+  app.post('/mock/other', express.json(), (req, res) => res.json({ id: calendar.addOther(req.body.start, req.body.end, !!req.body.allDay, req.body.summary) }));
 }
 
 // Booking details for the confirmation page
