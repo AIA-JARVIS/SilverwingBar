@@ -44,7 +44,7 @@ If any of the main settings are missing, the site still works and the booking bo
 ## Staff dashboard (silverwingbar.co.uk/admin.html)
 - Password protected (ADMIN_PASSWORD in Render). Stays logged in for 60 days on each phone.
 - Bookings: every kids party from Lisa's calendar with its status (awaiting payment, deposit paid, paid in full, hire not paid), contact buttons, and actions: hire paid at the bar, resend pay link, deposit refunded, cancel.
-- Phone booking: same rules and live availability as the website. The customer is emailed a Stripe payment link (deposit or full); the time is held for 23 hours (PARTY_PHONE_HOLD_HOURS) and goes in the calendar as a normal booking once paid. The link can also be sent by text or WhatsApp.
+- Phone booking: same rules and live availability as the website. The customer is emailed a Stripe payment link (deposit or full); the time is held for 10 minutes and goes in the calendar as a normal booking once paid. The link can also be sent by text or WhatsApp.
 - Test: MOCK=1 PORT=3457 SITE_URL=http://localhost:3457 node server.js, then node test-admin.js
 
 ## Adult parties (staff phone tab only)
@@ -55,3 +55,8 @@ If any of the main settings are missing, the site still works and the booking bo
 - DJ £200 optional (any adult booking, funerals included). Door staff £160 compulsory for adult parties, not funerals.
 - Buffet, DJ and door staff are paid online by Stripe link after the deposit (funerals: straight away), 48 hours before the party (or within a day if booked late). Reminders in the party week and the day before the deadline; if unpaid, the calendar shows NOT PAID and the bar is emailed.
 - Same day: an adult party can follow a kids party (2 hour gap), but no kids party can be booked after an adult party starts. Two adult parties need the 2 hour gap between them.
+
+## Holds and birthdays
+- Every unpaid booking (website or phone) holds the date for 10 minutes (PARTY_HOLD_MINUTES). Every 30 seconds the server cancels the Stripe page of any hold that has run out and removes it, so the date goes live again. (Stripe's own minimum expiry is 30 minutes, so the server cancels the page itself.)
+- Adult birthday parties: 21st birthdays and over only (nothing for 13-20). They start at 7:30pm and finish by closing (11pm, midnight on Saturdays).
+- To do later: follow-up emails for people who reach payment but don't pay.

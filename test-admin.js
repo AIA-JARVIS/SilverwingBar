@@ -107,11 +107,17 @@ check(Math.min(...Object.keys(aav.starts).map(Number)) === 17, 'After a 12-3pm k
 // Book an adult birthday through the screen, question by question
 await pg.click('#tabNew'); await pg.click('#nAgain');
 await pg.click('#wType [data-v="birthday"]');
-await pg.fill('#w-date', day); await pg.dispatchEvent('#w-date', 'change'); await pg.waitForSelector('#wStarts [data-s="19"]:not([disabled])');
-check(await pg.$eval('#wStarts [data-s="16"]', b => b.disabled), '4pm is not offered (too close to the kids party)');
-await pg.click('#wStarts [data-s="19"]'); await pg.click('#wLens [data-h="23"]');
+await pg.fill('#w-date', day); await pg.dispatchEvent('#w-date', 'change'); await pg.waitForSelector('#wStarts [data-s="19.5"]:not([disabled])');
+check((await pg.$$eval('#wStarts button', b => b.map(x => x.textContent))).join() === '7:30pm', 'Birthday parties: only a 7:30pm start is offered');
+await pg.click('#wStarts [data-s="19.5"]');
+check((await pg.$$eval('#wLens button:not([disabled])', b => b.map(x => x.textContent))).pop() === (new Date(day + 'T12:00:00').getDay() === 6 ? 'midnight' : '11pm'), 'Finish times go up to closing');
+await pg.click('#wLens [data-h="23"]');
+check(await pg.isVisible('#wBdayBox'), 'Birthday asks which birthday it is');
+await pg.fill('#w-bday', '18'); await pg.fill('#w-guests', '60'); await pg.click('#st-guests .next');
+check(!(await pg.isVisible('#st-buffet')), 'An 18th birthday is refused (21st and over only)');
+await pg.fill('#w-bday', '40');
 check(!(await pg.isVisible('#wKidBox')), 'No child questions for an adult party');
-await pg.fill('#w-guests', '60'); await pg.click('#st-guests .next');
+await pg.click('#st-guests .next');
 check(await pg.isVisible('#st-buffet') && !(await pg.isVisible('#st-dj')), 'Next question: would they like a buffet?');
 check(/Cold finger buffet \(£8.50 pp\)/.test(await pg.textContent('#wBuffet')) && /Hot finger buffet \(£9.50 pp\)/.test(await pg.textContent('#wBuffet')) && !/Basic/.test(await pg.textContent('#wBuffet')), 'Buffet options: cold £8.50 and hot £9.50 (not the funeral buffet)');
 await pg.click('#wBuffet [data-v="none"]');
@@ -134,14 +140,14 @@ check(/Total price£785/.test(await pg.textContent('#wPrice')), 'Cold buffet for
 await pg.screenshot({ path: '/tmp/admin-adult.png', fullPage: true });
 await pg.click('#wSend'); await pg.waitForSelector('#nDone:not([hidden])');
 let gary = (await events()).find(e => (e.summary || '').includes('Taylor'));
-check(gary && gary.summary === 'HOLD - Taylor Adult birthday party - awaiting deposit', 'Calendar holds it: "HOLD - Taylor Adult birthday party - awaiting deposit"');
+check(gary && gary.summary === 'HOLD - Taylor 40th birthday party - awaiting deposit', 'Calendar holds it: "HOLD - Taylor Adult birthday party - awaiting deposit"');
 const gm = (await emails()).find(m => m.to.includes('gary@example.com') && /Pay your deposit/.test(m.subject));
 check(gm && /£200/.test(gm.text) && /Cold finger buffet for 50/.test(gm.text) && /£785/.test(gm.text) && /refunded 24 hours/.test(gm.text), 'Customer emailed the £200 deposit link, with the cold buffet, DJ, door staff and £785 balance');
 await fetch(B + '/mock-checkout/pay?session=' + gm.text.match(/session=(mock_[\w-]+)/)[1], { method: 'POST', redirect: 'manual' });
 gary = (await events()).find(e => e.id === gary.id);
-check(gary.summary === 'Taylor Adult birthday party - DEPOSIT PAID', 'Once paid: "Taylor Adult birthday party - DEPOSIT PAID"');
+check(gary.summary === 'Taylor 40th birthday party - DEPOSIT PAID', 'Once paid: "Taylor 40th birthday party - DEPOSIT PAID"');
 const gconf = (await emails()).find(m => m.to.includes('gary@example.com') && /Your booking is confirmed/.test(m.subject));
-check(gconf && /£785/.test(gconf.text) && /mock-link\?id=/.test(gconf.text) && /cancelled and the deposit is kept/.test(gconf.text) && (await emails()).some(m => /Birthday party booked: Taylor/.test(m.subject)), 'Confirmation has a Stripe link for the £785 balance and the deadline; bar also told');
+check(gconf && /£785/.test(gconf.text) && /mock-link\?id=/.test(gconf.text) && /cancelled and the deposit is kept/.test(gconf.text) && (await emails()).some(m => /40th birthday party booked: Taylor/.test(m.subject)), 'Confirmation has a Stripe link for the £785 balance and the deadline; bar also told');
 // reminder before the deadline
 const gStart = new Date(`${day}T19:00:00Z`).getTime();
 r = await fetch(B + '/api/booking?session=' + gm.text.match(/session=(mock_[\w-]+)/)[1]);
@@ -174,7 +180,7 @@ await pg.screenshot({ path: '/tmp/admin-list2.png', fullPage: true });
 // pay Gary's balance with the Stripe link, then the refund reminder
 const glink = gconf.text.match(/http\S*mock-link\?id=\S+/)[0];
 await pg.goto(glink); await pg.click('#pay'); await pg.waitForURL(/pay-balance/);
-check((await events()).some(e => e.summary === 'Taylor Adult birthday party - PAID IN FULL'), 'Balance paid by Stripe link: "Taylor Adult birthday party - PAID IN FULL"');
+check((await events()).some(e => e.summary === 'Taylor 40th birthday party - PAID IN FULL'), 'Balance paid by Stripe link: "Taylor 40th birthday party - PAID IN FULL"');
 await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date(new Date(`${day3}T15:00:00Z`).getTime() - 78 * 3600000).toISOString() }) });
 check((await emails()).some(m => m.to.includes('ann@example.com') && /balance/i.test(m.subject) && /mock-link/.test(m.text)), 'Funeral customer gets a reminder with the payment link before the deadline');
 await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date().toISOString() }) });
@@ -187,6 +193,27 @@ const fStart = new Date(`${day3}T15:00:00Z`).getTime();
 await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date(fStart - 30 * 60000).toISOString() }) });
 check((await events()).some(e => e.summary === 'Morgan Funeral - NOT PAID') && (await emails()).some(m => /Balance NOT paid: Morgan/.test(m.subject)), 'Unpaid funeral balance at the deadline: calendar flagged and bar emailed');
 await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date().toISOString() }) });
+
+// ---- 21st and over, and the 10 minute hold ----
+const nm = new Date(month + '-15T12:00:00Z'); nm.setUTCMonth(nm.getUTCMonth() + 1);
+const av2 = (await get('/api/availability?month=' + nm.toISOString().slice(0, 7))).dates;
+const dayH = Object.keys(av2).find(d => av2[d][10] >= 2);
+r = await post('/api/admin/book-adult', { type: 'birthday', birthday: 18, cater: 'none', date: dayH, start: 19.5, end: 23, firstName: 'Y', lastName: 'Young', email: 'y@example.com', mobile: '07700 900222', guests: 20 });
+check(r.status === 400 && /21st/.test(r.j.error), 'Server refuses an 18th birthday party');
+r = await post('/api/admin/book-adult', { type: 'birthday', birthday: 30, cater: 'none', date: dayH, start: 18, end: 23, firstName: 'Y', lastName: 'Young', email: 'y@example.com', mobile: '07700 900222', guests: 20 });
+check(r.status === 409, 'Server refuses a birthday party that does not start at 7:30pm');
+r = await post('/api/admin/book', { date: dayH, start: 10, hours: 2, firstName: 'Hold', lastName: 'Test', email: 'hold@example.com', mobile: '07700 900333', child: 'H', age: 5, guests: 10, confirm: true });
+check(r.status === 200, 'Phone kids booking made');
+const holdEv = (await events()).find(e => e.summary === 'HOLD - Test Kids party - phone booking, awaiting payment');
+const holdMail = (await emails()).find(m => m.to.includes('hold@example.com'));
+check(/held for 10 minutes/.test(holdMail.text), 'Email tells them the date is held for 10 minutes');
+await fetch(B + '/mock/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date(Date.now() + 5 * 60000).toISOString() }) });
+check((await events()).some(e => e.id === holdEv.id), 'After 5 minutes the date is still held');
+await fetch(B + '/mock/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date(Date.now() + 11 * 60000).toISOString() }) });
+check(!(await events()).some(e => e.id === holdEv.id), 'After 10 minutes unpaid, the hold is removed and the date goes live again');
+const holdSess = holdMail.text.match(/session=(mock_[\w-]+)/)[1];
+r = await fetch(B + '/mock-checkout/pay?session=' + holdSess, { method: 'POST', redirect: 'manual' });
+check(r.status === 400, 'The payment page stops working after 10 minutes');
 
 check(errs.length === 0, 'No page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 await b.close();

@@ -153,6 +153,7 @@ table.price tr.sub td{color:var(--soft);font-weight:600}
         <div><label for="w-child">Child's name</label><input id="w-child" autocomplete="off"></div>
         <div><label for="w-age">Age they're turning</label><select id="w-age"><option value="">Choose</option></select></div>
       </div></div>
+      <div id="wBdayBox" hidden><label for="w-bday">Which birthday is it? (21st and over only)</label><input id="w-bday" type="number" inputmode="numeric" min="21" max="120" placeholder="e.g. 40"></div>
       <label for="w-guests" id="wGuestsLabel">How many guests?</label><input id="w-guests" type="number" inputmode="numeric" min="1" max="120">
       <button type="button" class="btn sec next" data-next="guests">Next</button>
     </section>
@@ -217,7 +218,8 @@ table.price tr.sub td{color:var(--soft);font-weight:600}
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-const fh=h=>h===24?'midnight':h===12?'12pm':h>12?(h-12)+'pm':h+'am';
+const fh=h=>{if(h===24)return 'midnight';const H=Math.floor(h),m=h%1?':'+String(Math.round(h%1*60)).padStart(2,'0'):'';return H===12?`12${m}pm`:H>12?`${H-12}${m}pm`:`${H}${m}am`};
+const ordinal=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][n%10]||'th');
 const money=n=>'£'+(Number.isInteger(+n)?+n:(+n).toFixed(2));
 const longDate=s=>new Date(s+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
 const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json().catch(()=>({}));if(r.status===401&&path!=='/api/admin/login'){showLogin();throw new Error('Please log in')}if(!r.ok)throw new Error(j.error||'Something went wrong');return j};
@@ -288,7 +290,7 @@ function tab(n){$('tabList').setAttribute('aria-selected',!n);$('tabNew').setAtt
 async function initNew(){if(!cfg){const c=await fetch('/api/config').then(r=>r.json());cfg=c.rules;cfg.today=c.today;PR.kidsHour=cfg.perHour;PR.kidsDep=cfg.deposit}}
 const isKids=()=>W.type==='kids', isFuneral=()=>W.type==='funeral';
 const order=()=>ORDER[isKids()?'kids':'adult'];
-const label=()=>W.type==='other'?($('w-other').value.trim()||'Party'):LABEL[W.type];
+const label=()=>W.type==='other'?($('w-other').value.trim()||'Party'):W.type==='birthday'&&+$('w-bday').value>=21?`${ordinal(+$('w-bday').value)} birthday party`:LABEL[W.type];
 const ymd=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 // show every step up to and including id; hide the ones after it
 function showTo(id){const o=order();const i=o.indexOf(id);document.querySelectorAll('#wiz .step').forEach(sec=>{const k=o.indexOf(sec.id);sec.hidden=sec.id!=='st-type'&&(k<0||k>i)});const el=$(id);if(id!=='st-type')setTimeout(()=>el.scrollIntoView({behavior:'smooth',block:'start'}),50)}
@@ -300,13 +302,13 @@ $('wType').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(
   const was=W.type;W={type:b.dataset.v};if(was&&(was==='kids')!==isKids()){$('w-date').value='';$('wStarts').innerHTML='';$('wLens').innerHTML=''}
   $('wOtherBox').hidden=W.type!=='other';stepNum();
   // the right questions for this type
-  $('wKidBox').hidden=!isKids();$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
+  $('wKidBox').hidden=!isKids();$('wBdayBox').hidden=W.type!=='birthday';$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
   $('wDoorNote').hidden=isFuneral();
   $('wBuffet').innerHTML=(isFuneral()?[['basic','Basic buffet (£7 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]:[['cold','Cold finger buffet (£8.50 pp)'],['hot','Hot finger buffet (£9.50 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]).map(([v,t])=>`<button type="button" data-v="${v}">${t}</button>`).join('');
   ['wBnBox','wSoupBox','wQdBox','wBuffetNext'].forEach(id=>$(id).hidden=true);$('w-soup').checked=false;$('wDj').querySelectorAll('button').forEach(x=>x.classList.remove('sel'));
   const min=new Date();if(isKids())min.setDate(min.getDate()+(cfg?cfg.minDaysAhead:7));const max=new Date();if(isKids())max.setDate(max.getDate()+(cfg?cfg.maxDaysAhead:180));else max.setFullYear(max.getFullYear()+1);
   $('w-date').min=ymd(min);$('w-date').max=ymd(max);
-  $('wDateMsg').textContent=isKids()?`Kids parties can be booked from ${longDate(ymd(min))} (at least ${cfg?cfg.minDaysAhead:7} days ahead).`:'Any date from today.';
+  $('wDateMsg').textContent=isKids()?`Kids parties can be booked from ${longDate(ymd(min))} (at least ${cfg?cfg.minDaysAhead:7} days ahead).`:W.type==='birthday'?'Birthday parties are for 21st birthdays and over, starting at 7:30pm and finishing by closing.':'Any date from today.';
   if(W.type==='other'){showTo('st-type');$('w-other').focus()}else{showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'))}
 });
 
@@ -319,7 +321,7 @@ $('w-date').addEventListener('change',async()=>{
     if(isKids()){const m=d.slice(0,7);const av=(await fetch('/api/availability?month='+m).then(r=>r.json())).dates[d];
       if(!av){$('wDateMsg').textContent='That date can\'t be booked for a kids party (too soon or too far ahead).';return}
       starts=av;const from=new Date(d+'T12:00:00').getDay()===0?cfg.sundayEarliestStart:cfg.earliestStart;opts=cfg.starts.filter(s=>s>=from&&s+cfg.minHours<=cfg.latestFinish)}
-    else{const a=await api('/api/admin/adult-availability?date='+d);starts=a.starts;W.close=a.close;for(let s=a.open;s<a.close;s++)opts.push(s);PR.adultDep=a.deposit;PR.minSpend=a.minSpend;Object.assign(PR,a.prices||{})}
+    else{const a=await api('/api/admin/adult-availability?date='+d+'&type='+W.type);starts=a.starts;W.close=a.close;if(W.type==='birthday')opts.push(a.open);else for(let s=a.open;s<a.close;s++)opts.push(s);PR.adultDep=a.deposit;PR.minSpend=a.minSpend;Object.assign(PR,a.prices||{})}
     W.avail=starts;
     if(!Object.keys(starts).length){$('wDateMsg').textContent='Sorry, nothing is free that day. Try another date.';return}
     $('wDateMsg').textContent=longDate(d);
@@ -331,14 +333,14 @@ $('w-date').addEventListener('change',async()=>{
 $('wStarts').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b||b.disabled)return;sel($('wStarts'),b);W.start=+b.dataset.s;W.end=null;
   let h='';
   if(isKids()){$('wLenQ').textContent='How long? (2 to 4 hours)';for(let n=cfg.minHours;n<=cfg.maxHours;n++)h+=`<button type="button" data-h="${W.start+n}" ${n<=W.avail[W.start]?'':'disabled'}>${n} hours</button>`}
-  else{$('wLenQ').textContent='What time does it finish?';for(let n=W.start+1;n<=W.close;n++)h+=`<button type="button" data-h="${n}" ${n<=W.avail[W.start]?'':'disabled'}>${fh(n)}</button>`}
+  else{$('wLenQ').textContent='What time does it finish?';for(let n=Math.ceil(W.start+1);n<=W.close;n++)h+=`<button type="button" data-h="${n}" ${n<=W.avail[W.start]?'':'disabled'}>${fh(n)}</button>`}
   $('wLenQ').hidden=false;$('wLens').innerHTML=h;showTo('st-time')});
 $('wLens').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(!b||b.disabled)return;sel($('wLens'),b);W.end=+b.dataset.h;showTo('st-guests');$(isKids()?'w-child':'w-guests').focus()});
 
 // Next buttons
 $('wiz').addEventListener('click',e=>{const b=e.target.closest('[data-next]');if(!b)return;const n=b.dataset.next;
   if(n==='st-date'){showTo('st-date');return}
-  if(n==='guests'){const g=+$('w-guests').value;if(isKids()&&!$('w-age').value)return alert('Choose the age they are turning');if(!(g>=1&&g<=120))return alert('Enter the number of guests (1 to 120)');
+  if(n==='guests'){const g=+$('w-guests').value;if(isKids()&&!$('w-age').value)return alert('Choose the age they are turning');if(W.type==='birthday'&&!(+$('w-bday').value>=21))return alert('We only take birthday parties for 21st birthdays and over.');if(!(g>=1&&g<=120))return alert('Enter the number of guests (1 to 120)');
     W.guests=g;if(!$('w-bn').value)$('w-bn').value=g;showTo(isKids()?'st-pay':'st-buffet');if(isKids())payChips();return}
   if(n==='buffet'){if(['cold','hot','basic'].includes(W.buf)&&!(+$('w-bn').value>0))return alert('Enter how many people the buffet is for');if(W.buf==='quote'&&!$('w-qd').value.trim())return alert('Describe what they would like so we can quote');showTo('st-dj');return}
   if(n==='cust'){const need=isKids()||!isFuneral()||price().total>0;
@@ -389,7 +391,7 @@ function summary(){
     $('wTickText').textContent='I have read the terms to the caller and they confirm this is a kids party for a child turning 12 or under.';$('wTickBox').hidden=false;
     $('wSend').textContent=`Send payment link (${money(W.full?p.total+p.dep:p.dep)})`;
   }else{
-    $('wTerms').textContent=(isFuneral()?'Funerals go straight into the calendar with no deposit.':`They are emailed a Stripe link to pay the £${p.dep} deposit. The time is held for 23 hours and the booking goes in the calendar once they pay.`)+
+    $('wTerms').textContent=(isFuneral()?'Funerals go straight into the calendar with no deposit.':`They are emailed a Stripe link to pay the £${p.dep} deposit. The time is held for 10 minutes, so they need to pay while you're on the phone. After that the date goes live again.`)+
       (p.total?` They are then emailed a Stripe link to pay the ${money(p.total)}, which must be paid 48 hours before the party or the booking is cancelled${isFuneral()?'':' and the deposit kept'}.`:'')+
       (isFuneral()?'':' The deposit is refunded 24 hours after the party if there is no damage and the party did not have to be stopped.');
     $('wTickBox').hidden=true;
@@ -405,14 +407,14 @@ $('wSend').addEventListener('click',async()=>{
   try{
     let j;
     if(isKids())j=await api('/api/admin/book',{date:W.date,start:W.start,hours:W.end-W.start,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),child:v('w-child'),age:+v('w-age'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by'),payFull:W.full,confirm:true});
-    else j=await api('/api/admin/book-adult',{type:W.type,otherType:v('w-other'),cater:W.buf,buffetFor:+v('w-bn')||0,soup:$('w-soup').checked,dj:!!W.dj,quoteDetails:v('w-qd'),date:W.date,start:W.start,end:W.end,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by')});
+    else j=await api('/api/admin/book-adult',{type:W.type,otherType:v('w-other'),birthday:+v('w-bday')||0,cater:W.buf,buffetFor:+v('w-bn')||0,soup:$('w-soup').checked,dj:!!W.dj,quoteDetails:v('w-qd'),date:W.date,start:W.start,end:W.end,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by')});
     if(j.booked){
       $('nDone').querySelector('h2').textContent='Booked';$('shareBox').hidden=true;
       $('nDoneMsg').innerHTML=`Added to the calendar.${j.emailed?` A confirmation has been emailed to <b>${esc(v('w-email'))}</b>${j.balance?`, with a Stripe link to pay the ${money(j.balance)}`:''}.`:' No email was sent.'}`;
     }else{
       W.url=j.url;$('nDone').querySelector('h2').textContent='Payment link sent';$('shareBox').hidden=false;
       const msg=`Hi ${v('w-first')}, here is the secure link to pay £${j.amount} for your booking at The Silverwing Bar on ${longDate(W.date)}: ${j.url}`;
-      $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} payment link has been emailed to <b>${esc(v('w-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 23 hours, and the booking goes in the calendar as soon as they pay${j.balance?`. They are then emailed a link to pay the ${money(j.balance)}`:''}.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
+      $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} payment link has been emailed to <b>${esc(v('w-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 10 minutes, then it goes live again. The booking goes in the calendar as soon as they pay${j.balance?`. They are then emailed a link to pay the ${money(j.balance)}`:''}.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
       $('smsLink').href=`sms:${v('w-mobile').replace(/\s/g,'')}${/iPhone|iPad/.test(navigator.userAgent)?'&':'?'}body=${encodeURIComponent(msg)}`;
       $('waLink').href=`https://wa.me/${v('w-mobile').replace(/[^\d+]/g,'').replace(/^\+/,'').replace(/^0/,'44')}?text=${encodeURIComponent(msg)}`;
     }

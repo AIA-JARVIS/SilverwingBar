@@ -37,11 +37,10 @@ export const RULES = {
   minDaysAhead: Number(env.PARTY_MIN_DAYS_AHEAD || 7),
   maxDaysAhead: Number(env.PARTY_MAX_DAYS_AHEAD || 180),
   maxGuests: Number(env.PARTY_MAX_GUESTS || 120),
-  holdMinutes: 30, // how long a date is held while the customer pays (Stripe minimum is 30)
+  holdMinutes: Number(env.PARTY_HOLD_MINUTES || 10), // a date is held this long while the customer pays, then goes live again (the Stripe page is cancelled)
   adultDeposit: Number(env.ADULT_DEPOSIT || 200), // adult parties (booked by staff): returnable deposit, none for funerals
   adultMinSpend: Number(env.ADULT_MIN_SPEND || 500), // minimum spend at the bar, unless we cater the buffet
   adultMaxDaysAhead: Number(env.ADULT_MAX_DAYS_AHEAD || 365),
-  phoneHoldHours: Number(env.PARTY_PHONE_HOLD_HOURS || 23), // phone bookings: slot held while the customer pays by link (Stripe allows up to 24 hours)
 };
 // Start times for a weekday (0 = Sunday): on the hour, from the earliest start until there's just room for the shortest party
 const firstStart = wd => (wd === 0 ? RULES.sundayEarliestStart : RULES.earliestStart);
@@ -59,7 +58,7 @@ function londonOffset(dateStr, hour) {
   const h = m && m[1] ? Number(m[1]) : 0;
   return `${h < 0 ? '-' : '+'}${String(Math.abs(h)).padStart(2, '0')}:00`;
 }
-const iso = (dateStr, hour) => `${dateStr}T${String(hour).padStart(2, '0')}:00:00${londonOffset(dateStr, hour)}`;
+const iso = (dateStr, hour) => `${dateStr}T${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.round((hour % 1) * 60)).padStart(2, '0')}:00${londonOffset(dateStr, Math.floor(hour))}`; // hour can be 19.5 for 7:30pm
 function todayLondon() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
@@ -69,7 +68,7 @@ function addDays(dateStr, n) {
   return d.toISOString().slice(0, 10);
 }
 const weekday = dateStr => new Date(dateStr + 'T12:00:00Z').getUTCDay();
-const fmtHour = h => (h === 24 ? 'midnight' : h === 12 ? '12pm' : h > 12 ? `${h - 12}pm` : `${h}am`);
+const fmtHour = h => { if (h === 24) return 'midnight'; const H = Math.floor(h), m = h % 1 ? ':' + String(Math.round((h % 1) * 60)).padStart(2, '0') : ''; return H === 12 ? `12${m}pm` : H > 12 ? `${H - 12}${m}pm` : `${H}${m}am`; };
 const isoH = (dateStr, hour) => (hour >= 24 ? iso(addDays(dateStr, 1), hour - 24) : iso(dateStr, hour)); // hour 24 = midnight at the end of the day
 const fmtDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -191,7 +190,8 @@ async function sendEmail({ to, subject, intro, rows, replyTo }) {
 }
 
 // ---- Availability ----
-const isStale = p => p.state === 'hold' && (p.props?.exp ? Date.now() > Number(p.props.exp) + 5 * 60000 : Date.now() - new Date(p.created).getTime() > (RULES.holdMinutes + 5) * 60000);
+// A hold is cleared by the sweep below as soon as it runs out; this is only a safety net if the sweep was delayed
+const isStale = p => p.state === 'hold' && (p.props?.exp ? Date.now() > Number(p.props.exp) + 2 * 60000 : Date.now() - new Date(p.created).getTime() > (RULES.holdMinutes + 2) * 60000);
 
 const londonDate = d => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 // The UK dates an event touches. All-day events end the day after their last day; a timed event ending exactly at midnight doesn't touch the next day.
@@ -210,7 +210,7 @@ function daysCovered(e) {
 // Liveness: drop abandoned holds (and tidy them out of the calendar)
 async function liveEvents(fromIso, toIso) {
   const all = await calendar.events(fromIso, toIso);
-  const stale = all.filter(e => e.type === 'kidsparty' && isStale(e));
+  const stale = all.filter(e => (e.type === 'kidsparty' || e.type === 'adultparty') && isStale(e));
   for (const e of stale) await calendar.remove(e.id).catch(() => {});
   return all.filter(e => !stale.includes(e));
 }
@@ -366,11 +366,11 @@ async function bookHandler(req, res, opts = {}) {
     ].join('\n');
 
     // Hold the slot while they pay
-    const holdMs = opts.phone ? RULES.phoneHoldHours * 3600000 : RULES.holdMinutes * 60000;
+    const holdMs = RULES.holdMinutes * 60000;
     const exp = Date.now() + holdMs;
     const ev = await calendar.insert({
       summary: `HOLD - ${surname(lastName)} Kids party - ${opts.phone ? 'phone booking, awaiting payment' : 'awaiting deposit'}`,
-      description: details + `\n\nStatus: waiting for payment. This hold is removed automatically if not paid ${opts.phone ? `within ${RULES.phoneHoldHours} hours` : `within ${RULES.holdMinutes} minutes`}.`,
+      description: details + `\n\nStatus: waiting for payment. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`,
       start: { dateTime: iso(date, start), timeZone: TZ },
       end: { dateTime: iso(date, start + hours), timeZone: TZ },
       status: 'tentative',
@@ -395,6 +395,7 @@ async function bookHandler(req, res, opts = {}) {
     if (MOCK) {
       const id = 'mock_' + crypto.randomUUID();
       mockSessions.set(id, { id, metadata: meta, customer_email: email, status: 'open', amount_total: (RULES.deposit + (payFull ? total : 0)) * 100 });
+      await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), session: id, ...(opts.phone ? { src: 'phone' } : {}) } } });
       url = `${SITE_URL}/mock-checkout?session=${id}`;
     } else {
       let session;
@@ -418,7 +419,7 @@ async function bookHandler(req, res, opts = {}) {
         }] : [])],
         metadata: meta,
         payment_intent_data: { metadata: meta, description: `Kids party ${payFull ? 'hire and deposit' : 'deposit'} ${date}` },
-        expires_at: Math.floor(exp / 1000) + 60,
+        expires_at: Math.floor(Date.now() / 1000) + 31 * 60, // Stripe's shortest; the website cancels the page itself after the hold runs out
         success_url: `${SITE_URL}/booking-confirmed.html?session={CHECKOUT_SESSION_ID}`,
         cancel_url: `${SITE_URL}/api/book/cancel?session={CHECKOUT_SESSION_ID}`,
       });
@@ -435,7 +436,7 @@ async function bookHandler(req, res, opts = {}) {
       let emailed = false;
       try {
         await sendEmail({ to: [email], subject: `Pay to secure your kids party - ${fmtDate(date)}`,
-          intro: `Hi ${firstName}, thank you for booking your party at The Silverwing Bar over the phone. Please pay £${amount} using the secure Stripe link below to secure your date. Your party is only booked once payment is made, and the link stops working after ${RULES.phoneHoldHours} hours.`,
+          intro: `Hi ${firstName}, thank you for booking your party at The Silverwing Bar over the phone. Please pay £${amount} using the secure Stripe link below to secure your date. Your date is held for ${RULES.holdMinutes} minutes: after that the link stops working and the date can be booked by someone else.`,
           rows: [['Date', fmtDate(date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
             ['To pay now', payFull ? `£${amount} (£${total} hire + £${RULES.deposit} returnable deposit)` : `£${RULES.deposit} returnable deposit (the £${total} hire is paid in the week of your party)`],
             ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
@@ -701,6 +702,34 @@ async function balancePaid(id, session) {
   } catch (err) { console.error('Balance email error', err.message); }
 }
 
+// Every 30 seconds: holds that have run out are cancelled (the Stripe page stops working) and the date goes live again
+let sweeping = false;
+async function sweepHolds(now = nowMs()) {
+  if (sweeping || !calendar.ready()) return;
+  sweeping = true;
+  try {
+    const today = londonDate(new Date(now));
+    const all = await calendar.events(iso(addDays(today, -1), 0), iso(addDays(today, RULES.adultMaxDaysAhead + 2), 0));
+    for (const e of all) {
+      const p = e.props || {};
+      if (p.state !== 'hold' || !p.exp || now < Number(p.exp)) continue;
+      try {
+        if (p.session) {
+          if (MOCK) { const sess = mockSessions.get(p.session); if (sess?.status === 'complete') continue; if (sess) sess.status = 'expired'; }
+          else {
+            const sess = await stripe.checkout.sessions.retrieve(p.session);
+            if (sess.status === 'complete') continue;           // they paid just in time: the payment message will confirm it
+            if (sess.status === 'open') await stripe.checkout.sessions.expire(p.session);
+          }
+        }
+        const fresh = await calendar.get(e.id);
+        if (fresh && fresh.props?.state === 'hold') await calendar.remove(e.id);
+      } catch (err) { console.error('Hold sweep error', e.id, err.message); }
+    }
+  } catch (err) { console.error('Hold sweep error', err.message); }
+  finally { sweeping = false; }
+}
+
 // Every 30 minutes: remind customers in the party week, flag unpaid parties at the deadline, and remind the bar to refund deposits
 async function checkParties(now = Date.now()) {
   if (!calendar.ready()) return;
@@ -914,13 +943,18 @@ function adultPrice(m) {
 }
 const itemsText = items => items.map(([k, v]) => `${k} ${money(v)}`).join(', ');
 
-function adultStartsFor(d, events, skipId = null) {
+// Adult birthday parties: 21st birthdays and over, starting at 7:30pm and finishing by closing
+const BIRTHDAY_START = 19.5, MIN_ADULT_BIRTHDAY = 21;
+const ordinal = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function adultStartsFor(d, events, skipId = null, type = '') {
   const gap = RULES.gapHours * 60, open = openHour(d), close = closeHour(d), out = {};
   const day = events.filter(e => e.id !== skipId && daysCovered(e).includes(d));
   if (day.some(e => !isKidsParty(e) && !isAdultParty(e))) return out; // a function or all-day entry blocks the day
   const kids = day.filter(isKidsParty).map(e => [minutesOn(d, e.start), minsOf(d, e.end)]);
   const adults = day.filter(isAdultParty).map(e => [minutesOn(d, e.start), minsOf(d, e.end)]);
-  for (let st = open; st < close; st++) {
+  const candidates = [];
+  if (type === 'birthday') candidates.push(BIRTHDAY_START); else for (let st = open; st < close; st++) candidates.push(st);
+  for (const st of candidates) {
     const a = st * 60;
     if (kids.some(([, ke]) => ke + gap > a)) continue; // a kids party would end too late (or come after)
     let maxEnd = close * 60, ok = true;
@@ -939,7 +973,8 @@ app.get('/api/admin/adult-availability', needAdmin, async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today || d > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
   try {
     const events = await liveEvents(iso(addDays(d, -1), 0), iso(addDays(d, 2), 0));
-    res.json({ date: d, open: openHour(d), close: closeHour(d), starts: adultStartsFor(d, events), deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend, prices: PRICES });
+    const type = clean(req.query.type, 20);
+    res.json({ date: d, open: type === 'birthday' ? BIRTHDAY_START : openHour(d), close: closeHour(d), starts: adultStartsFor(d, events, null, type), minBirthday: MIN_ADULT_BIRTHDAY, deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend, prices: PRICES });
   } catch (e) { res.status(502).json({ error: 'Could not read the calendar' }); }
 });
 app.get('/api/admin/prices', needAdmin, (req, res) => res.json({ prices: PRICES, deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend }));
@@ -961,7 +996,7 @@ function adultDetails(m) {
     ['Notes', m.notes || '-'],
   ];
 }
-const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' || m.type === 'birthday' ? 'Adult ' + m.label.toLowerCase() : m.label} - ${status}`;
+const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' ? 'Adult ' + m.label.toLowerCase() : m.type === 'birthday' ? m.label.replace(/^./, c => c.toUpperCase()) : m.label} - ${status}`;
 const adultTerms = dep => dep ? `Your £${dep} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null;
 const adultFromProps = p => ({ type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests,
   cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by });
@@ -1015,13 +1050,15 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
   const b = req.body || {}, today = londonDate(new Date());
   const type = ADULT_TYPES[b.type] ? b.type : null;
   const funeral = type === 'funeral';
-  const label = type === 'other' ? (clean(b.otherType, 40) || 'Party') : ADULT_TYPES[type];
+  const label = type === 'other' ? (clean(b.otherType, 40) || 'Party') : type === 'birthday' && Number.isInteger(Number(b.birthday)) && Number(b.birthday) >= MIN_ADULT_BIRTHDAY ? `${ordinal(Number(b.birthday))} birthday party` : ADULT_TYPES[type];
   const cat = clean(b.cater, 10);
   const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
     email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), by: clean(b.takenBy, 40),
+    bday: type === 'birthday' ? Number(b.birthday) : 0,
     cat, soup: funeral && cat === 'basic' && b.soup === true ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj === true ? '1' : '0', qd: clean(b.quoteDetails, 300) };
   m.dep = funeral ? 0 : RULES.adultDeposit;
   if (!type) return res.status(400).json({ error: 'Choose the type of event' });
+  if (type === 'birthday' && (!Number.isInteger(m.bday) || m.bday < MIN_ADULT_BIRTHDAY || m.bday > 120)) return res.status(400).json({ error: `We only take birthday parties for 21st birthdays and over` });
   const allowed = funeral ? ['none', 'basic', 'quote'] : ['none', 'cold', 'hot', 'quote'];
   if (!allowed.includes(cat)) return res.status(400).json({ error: 'Choose a buffet option' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(m.date) || m.date < today || m.date > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
@@ -1034,13 +1071,13 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
   if ((!funeral || m.email || pr.total > 0) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email)) return res.status(400).json({ error: 'Enter an email address: the payment link is sent there' });
   try {
     const events = await liveEvents(iso(addDays(m.date, -1), 0), iso(addDays(m.date, 2), 0));
-    const starts = adultStartsFor(m.date, events);
-    if (!Number.isInteger(m.start) || !Number.isInteger(m.end) || !(starts[m.start] >= m.end) || m.end <= m.start) return res.status(409).json({ error: 'That time is not free. Pick another.' });
+    const starts = adultStartsFor(m.date, events, null, type);
+    if (!Number.isFinite(m.start) || !Number.isInteger(m.end) || !(starts[m.start] >= m.end) || m.end <= m.start) return res.status(409).json({ error: 'That time is not free. Pick another.' });
     const rows = adultDetails(m);
-    const holdMs = RULES.phoneHoldHours * 3600000, exp = Date.now() + holdMs;
+    const holdMs = RULES.holdMinutes * 60000, exp = Date.now() + holdMs;
     const ev = await calendar.insert({
       summary: funeral ? adultTitle(m, 'BOOKED') : `HOLD - ${adultTitle(m, 'awaiting deposit')}`,
-      description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}`, ...rows.map(([k, v]) => `${k}: ${v}`), ...(funeral ? [] : ['', `Status: waiting for the £${m.dep} deposit. This hold is removed automatically if not paid within ${RULES.phoneHoldHours} hours.`])].join('\n'),
+      description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}`, ...rows.map(([k, v]) => `${k}: ${v}`), ...(funeral ? [] : ['', `Status: waiting for the £${m.dep} deposit. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`])].join('\n'),
       start: { dateTime: isoH(m.date, m.start), timeZone: TZ }, end: { dateTime: isoH(m.date, m.end), timeZone: TZ },
       status: funeral ? 'confirmed' : 'tentative',
       extendedProperties: { private: adultProps(m, funeral ? 'paid' : 'hold', funeral ? {} : { exp: String(exp) }) },
@@ -1049,7 +1086,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
     const after = await liveEvents(iso(addDays(m.date, -1), 0), iso(addDays(m.date, 2), 0));
     const mine = after.find(e => e.id === ev.id);
     const rivals = after.filter(e => e.id !== ev.id && daysCovered(e).includes(m.date) && (!mine || e.created <= mine.created));
-    if (!(adultStartsFor(m.date, rivals)[m.start] >= m.end)) { await calendar.remove(ev.id); return res.status(409).json({ error: 'That time has just been taken. Pick another.' }); }
+    if (!(adultStartsFor(m.date, rivals, null, type)[m.start] >= m.end)) { await calendar.remove(ev.id); return res.status(409).json({ error: 'That time has just been taken. Pick another.' }); }
     if (funeral) {
       await adultConfirm(ev.id, m, null);
       return res.json({ booked: true, emailed: !!m.email && emailReady(), balance: pr.total });
@@ -1059,6 +1096,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
     if (MOCK) {
       const id = 'mock_' + crypto.randomUUID();
       mockSessions.set(id, { id, metadata: meta, customer_email: m.email, status: 'open', amount_total: m.dep * 100 });
+      await calendar.patch(ev.id, { extendedProperties: { private: adultProps(m, 'hold', { exp: String(exp), session: id }) } });
       url = `${SITE_URL}/mock-checkout?session=${id}`;
     } else {
       try {
@@ -1066,7 +1104,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
           mode: 'payment', customer_email: m.email,
           line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: m.dep * 100, product_data: { name: `${m.label} deposit (returnable) - The Silverwing Bar`, description: `${fmtDate(m.date)}, ${fmtHour(m.start)} to ${fmtHour(m.end)}. ${adultTerms(m.dep)}` } } }],
           metadata: meta, payment_intent_data: { metadata: meta, description: `${m.label} deposit ${m.date}` },
-          expires_at: Math.floor(exp / 1000) + 60,
+          expires_at: Math.floor(Date.now() / 1000) + 31 * 60, // Stripe's shortest; the website cancels the page itself after the hold runs out
           success_url: `${SITE_URL}/booking-confirmed.html?session={CHECKOUT_SESSION_ID}`,
           cancel_url: `${SITE_URL}/`,
         });
@@ -1077,7 +1115,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
     let emailed = false;
     try {
       await sendEmail({ to: [m.email], subject: `Pay your deposit to secure your booking - ${fmtDate(m.date)}`,
-        intro: `Hi ${m.firstName}, thank you for booking your ${m.label.toLowerCase()} at The Silverwing Bar. Please pay the £${m.dep} deposit using the secure Stripe link below to secure your date. Your booking is only confirmed once the deposit is paid, and the link stops working after ${RULES.phoneHoldHours} hours.`,
+        intro: `Hi ${m.firstName}, thank you for booking your ${m.label.toLowerCase()} at The Silverwing Bar. Please pay the £${m.dep} deposit using the secure Stripe link below to secure your date. Your date is held for ${RULES.holdMinutes} minutes: after that the link stops working and the date can be booked by someone else.`,
         rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(m.start)} to ${fmtHour(m.end)}`], ['Guests', m.guests],
           ['Buffet', m.cat === 'none' ? `Minimum spend of £${RULES.adultMinSpend} at the bar` : m.cat === 'quote' ? 'We will be in touch with a quote for your catering' : cateringLine(m)],
           ...(m.dj === '1' ? [['DJ', money(PRICES.dj)]] : []), ['Door staff', money(PRICES.door)],
@@ -1125,6 +1163,7 @@ if (MOCK) {
   app.get('/mock/events', (req, res) => res.json([...calendar.store.values()]));
   app.get('/mock/emails', (req, res) => res.json(mockEmails));
   app.post('/mock/tick', express.json(), async (req, res) => { mockNow = new Date(req.body.now).getTime(); await checkParties(mockNow); res.json({ ok: true }); });
+  app.post('/mock/sweep', express.json(), async (req, res) => { await sweepHolds(new Date(req.body.now).getTime()); res.json({ ok: true }); });
   app.get('/mock-link', (req, res) => {
     const l = mockLinks.get(String(req.query.id));
     if (!l || !l.active || l.used) return res.status(410).send('<h1>This link is no longer active</h1>');
@@ -1171,6 +1210,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   app.listen(PORT, () => console.log(`Silverwing site on ${SITE_URL}${MOCK ? ' (TEST MODE: pretend calendar and payments)' : ''}`));
+  if (!MOCK) setInterval(() => sweepHolds().catch(() => {}), 30000);
   if (!MOCK) { setTimeout(() => checkParties().catch(e => console.error('Party check', e.message)), 60000); setInterval(() => checkParties().catch(e => console.error('Party check', e.message)), 30 * 60000); }
 }
 export { app, availability, calendar, iso, addDays, todayLondon };
