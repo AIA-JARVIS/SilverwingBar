@@ -43,7 +43,7 @@ async function load(){
   $('sum').innerHTML=`<span><b>${esc(x.date)}</b></span><span>${esc(x.time)} (${esc(x.hours)} hours)</span><span>Party hire: <b>£${esc(x.total)}</b></span>`;
   $('terms').hidden=false;
   $('terms').textContent=`Your £${x.deposit} deposit is refunded ${x.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`;
-  if(x.status==='paid'){$('h').textContent='Hire paid. Thank you!';$('msg').textContent='Your party hire has been paid in full. We look forward to seeing you!';$('act').hidden=true;return}
+  if(x.status==='paid'){$('h').textContent='Hire paid. Thank you!';$('msg').innerHTML='Your party hire has been paid in full. We look forward to seeing you!<br><br><b>Please check your emails</b> for your confirmation. If you can\'t see it, check your <b>junk or spam folder</b>.';$('act').hidden=true;return}
   if(justPaid&&tries<8){tries++;$('msg').textContent='Confirming your payment…';return setTimeout(load,2000)}
   if(x.status==='closed'){$('msg').textContent=`The deadline to pay was ${x.deadline}. Please call us on 0131 443 3599.`;return}
   $('msg').innerHTML=`Please pay your party hire in the week of your party. It must be paid by <b>${esc(x.deadline)}</b>. If it is not paid by then, the party is cancelled and the deposit is kept.`;

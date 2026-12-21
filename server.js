@@ -532,21 +532,6 @@ async function handlePaymentEvent(type, session, sample = null) {
   }
 }
 
-// One-off: sample booking emails for the owner to look at (fixed address only, made-up booking, no calendar change)
-const SAMPLE_TO = 'leecoleman2271@yahoo.com';
-let lastSample = 0;
-app.post('/api/sample-booking-emails', async (req, res) => {
-  if (!emailReady()) return res.status(503).json({ error: 'Email not set up' });
-  if (Date.now() - lastSample < 5 * 60000) return res.status(429).json({ error: 'Already sent in the last 5 minutes' });
-  lastSample = Date.now();
-  const date = '2027-01-16', start = 12, hours = 2;
-  const meta = { full: '0', eventId: 'sample', date, start: String(start), hours: String(hours), firstName: 'Sarah', lastName: 'Smith', name: 'Sarah Smith', phone: '07700 900123', email: 'sarah.smith@example.com', child: 'Ava', age: '6', guests: '20', notes: 'Could we have the tables set out for a buffet please?', total: String(hours * RULES.perHour), balance: String(hours * RULES.perHour) };
-  try {
-    await handlePaymentEvent('checkout.session.completed', { id: 'cs_sample', payment_status: 'paid', payment_intent: 'pi_SAMPLE123', metadata: meta, customer_email: meta.email }, { to: SAMPLE_TO, prefix: 'SAMPLE' });
-    res.json({ ok: true, to: SAMPLE_TO });
-  } catch (e) { res.status(502).json({ error: e.message }); }
-});
-
 // ---- Hire balance: paid online in the week of the party, at least 48 hours before ----
 const LINK_KEY = crypto.createHash('sha256').update('silverwing-balance:' + (env.LINK_SECRET || env.STRIPE_SECRET_KEY || 'mock')).digest();
 const linkToken = id => crypto.createHmac('sha256', LINK_KEY).update(String(id)).digest('hex').slice(0, 32);
