@@ -991,15 +991,17 @@ function adultDetails(m) {
     ['Date', fmtDate(m.date)], ['Time', `${fmtHour(+m.start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests],
     ['Buffet', cateringLine(m)], ['DJ', m.dj === '1' ? `Yes (${money(PRICES.dj)})` : 'No'],
     ...(m.type !== 'funeral' ? [['Door staff', `Yes (${money(PRICES.door)})`]] : []),
+    ...(m.teen === '1' ? [['Age warning', 'A 13th to 20th birthday was mentioned first. The customer agreed that if the party turns out to be for a 13th to 20th birthday, we can cancel it at any point and keep all money paid, including deposits.']] : []),
     ['Deposit', Number(m.dep) ? `£${m.dep} (returnable)` : 'No deposit'],
     ['To pay before the party', pr.total ? `${money(pr.total)} (${itemsText(pr.items)})` : 'Nothing'],
     ['Notes', m.notes || '-'],
   ];
 }
 const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' ? 'Adult ' + m.label.toLowerCase() : m.type === 'birthday' ? m.label.replace(/^./, c => c.toUpperCase()) : m.label} - ${status}`;
+const TEEN_TERM = 'If we find out the party is for a 13th to 20th birthday, we reserve the right to cancel the party at any point and keep any and all money paid, including deposits.';
 const adultTerms = dep => dep ? `Your £${dep} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null;
 const adultFromProps = p => ({ type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests,
-  cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by });
+  cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by, teen: p.teen });
 
 // After the deposit (or straight away for a funeral): make the Stripe link for the balance and send the confirmations
 async function adultConfirm(id, m, ref) {
@@ -1034,7 +1036,7 @@ async function adultConfirm(id, m, ref) {
         intro: `Hi ${m.firstName}, thank you for booking with The Silverwing Bar. Your ${m.label.toLowerCase()} is confirmed${Number(m.dep) ? ` and your £${m.dep} deposit has been paid` : ''}.`,
         rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests], ['Buffet', m.cat === 'none' ? `Minimum spend of £${RULES.adultMinSpend} at the bar` : m.cat === 'quote' ? 'We will be in touch with a quote for your catering' : cateringLine(m)],
           ...(m.dj === '1' ? [['DJ', 'Booked']] : []), ...(m.type !== 'funeral' ? [['Door staff', 'Included']] : []),
-          ...payRows, ...(Number(m.dep) ? [['Your deposit', adultTerms(m.dep)]] : [])], replyTo: ENQUIRY_TO });
+          ...payRows, ...(Number(m.dep) ? [['Your deposit', adultTerms(m.dep)]] : []), ...(m.teen === '1' ? [['Please note', TEEN_TERM]] : [])], replyTo: ENQUIRY_TO });
     } catch (e) { console.error('Adult customer email error', e.message); }
   }
 }
@@ -1042,7 +1044,7 @@ async function adultConfirm(id, m, ref) {
 function adultProps(m, state, extra = {}) {
   return { type: 'adultparty', state, atype: m.type, label: m.label.slice(0, 60), fn: m.firstName.slice(0, 40), ln: m.lastName.slice(0, 40), email: (m.email || '').slice(0, 120),
     mob: m.phone.slice(0, 30), date: m.date, start: String(m.start), end: String(m.end), guests: String(m.guests), cat: m.cat, soup: m.soup || '0', bn: String(m.bn || 0), dj: m.dj || '0',
-    qd: (m.qd || '').slice(0, 300), dep: String(m.dep), notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
+    qd: (m.qd || '').slice(0, 300), dep: String(m.dep), ...(m.teen === '1' ? { teen: '1' } : {}), notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
 }
 
 app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
@@ -1054,7 +1056,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
   const cat = clean(b.cater, 10);
   const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
     email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), by: clean(b.takenBy, 40),
-    bday: type === 'birthday' ? Number(b.birthday) : 0,
+    bday: type === 'birthday' ? Number(b.birthday) : 0, teen: type === 'birthday' && b.teenWarned === true ? '1' : '0',
     cat, soup: funeral && cat === 'basic' && b.soup === true ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj === true ? '1' : '0', qd: clean(b.quoteDetails, 300) };
   m.dep = funeral ? 0 : RULES.adultDeposit;
   if (!type) return res.status(400).json({ error: 'Choose the type of event' });
@@ -1120,7 +1122,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
           ['Buffet', m.cat === 'none' ? `Minimum spend of £${RULES.adultMinSpend} at the bar` : m.cat === 'quote' ? 'We will be in touch with a quote for your catering' : cateringLine(m)],
           ...(m.dj === '1' ? [['DJ', money(PRICES.dj)]] : []), ['Door staff', money(PRICES.door)],
           ...(pr.total ? [['Balance', `${money(pr.total)} (${itemsText(pr.items)}), paid online before the party. We will email you a link once your deposit is paid.`]] : []),
-          ['Deposit to pay now', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
+          ['Deposit to pay now', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ...(m.teen === '1' ? [['Please note', TEEN_TERM]] : []), ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
       emailed = true;
     } catch (e) { console.error('Adult link email error', e.message); }
     res.json({ url, amount: m.dep, emailed, balance: pr.total });

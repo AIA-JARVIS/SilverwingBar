@@ -139,6 +139,10 @@ table.price tr.sub td{color:var(--soft);font-weight:600}
       <input id="w-bday" type="number" inputmode="numeric" min="1" max="120" placeholder="e.g. 40">
       <p class="small">We only take birthday parties for 21st birthdays and over.</p>
       <p class="alert" id="wBdayNo" hidden>Sorry, we only take birthday parties for 21st birthdays and over. (Kids parties are for up to the 12th birthday.)</p>
+      <div id="wBdayWarn" hidden>
+        <p class="alert">Read to the caller: if we find out the party is for a 13th to 20th birthday, we reserve the right to cancel the party at any point and keep any and all money paid, including deposits.</p>
+        <label class="tick"><input type="checkbox" id="w-bdayagree"> The caller agrees to this</label>
+      </div>
       <button type="button" class="btn sec next" data-next="bday">Next</button>
     </section>
 
@@ -309,7 +313,7 @@ $('wType').addEventListener('click',e=>{const b=e.target.closest('[data-v]');if(
   const was=W.type;W={type:b.dataset.v};if(was&&(was==='kids')!==isKids()){$('w-date').value='';$('wStarts').innerHTML='';$('wLens').innerHTML=''}
   $('wOtherBox').hidden=W.type!=='other';stepNum();
   // the right questions for this type
-  $('wKidBox').hidden=!isKids();$('wBdayNo').hidden=true;$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
+  $('wKidBox').hidden=!isKids();$('wBdayNo').hidden=true;$('wBdayWarn').hidden=true;$('wGuestsLabel').textContent=isKids()?'How many guests (adults and children)?':'How many guests?';
   $('wDoorNote').hidden=isFuneral();
   $('wBuffet').innerHTML=(isFuneral()?[['basic','Basic buffet (£7 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]:[['cold','Cold finger buffet (£8.50 pp)'],['hot','Hot finger buffet (£9.50 pp)'],['none','No buffet (£500 min spend)'],['quote','Something else (quote)']]).map(([v,t])=>`<button type="button" data-v="${v}">${t}</button>`).join('');
   ['wBnBox','wSoupBox','wQdBox','wBuffetNext'].forEach(id=>$(id).hidden=true);$('w-soup').checked=false;$('wDj').querySelectorAll('button').forEach(x=>x.classList.remove('sel'));
@@ -347,7 +351,9 @@ $('wLens').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(
 // Next buttons
 $('wiz').addEventListener('click',e=>{const b=e.target.closest('[data-next]');if(!b)return;const n=b.dataset.next;
   if(n==='st-date'){showTo('st-date');return}
-  if(n==='bday'){const a=+$('w-bday').value;if(!(a>=21&&a<=120)){$('wBdayNo').hidden=!(a>0);if(!(a>0))alert('Enter which birthday it is');showTo('st-bday');return}$('wBdayNo').hidden=true;showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'));return}
+  if(n==='bday'){const a=+$('w-bday').value;if(!(a>=21&&a<=120)){if(a>=13&&a<=20)W.teen=true;$('wBdayNo').hidden=!(a>0);$('wBdayWarn').hidden=true;if(!(a>0))alert('Enter which birthday it is');showTo('st-bday');return}$('wBdayNo').hidden=true;
+    if(W.teen&&$('wBdayWarn').hidden){$('wBdayWarn').hidden=false;$('w-bdayagree').checked=false;return}
+    if(W.teen&&!$('w-bdayagree').checked)return alert('The caller must agree to this to continue');showTo('st-date');if($('w-date').value)$('w-date').dispatchEvent(new Event('change'));return}
   if(n==='guests'){const g=+$('w-guests').value;if(isKids()&&!$('w-age').value)return alert('Choose the age they are turning');if(!(g>=1&&g<=120))return alert('Enter the number of guests (1 to 120)');
     W.guests=g;if(!$('w-bn').value)$('w-bn').value=g;showTo(isKids()?'st-pay':'st-buffet');if(isKids())payChips();return}
   if(n==='buffet'){if(['cold','hot','basic'].includes(W.buf)&&!(+$('w-bn').value>0))return alert('Enter how many people the buffet is for');if(W.buf==='quote'&&!$('w-qd').value.trim())return alert('Describe what they would like so we can quote');showTo('st-dj');return}
@@ -385,6 +391,7 @@ function summary(){
     if(W.buf==='quote')bits.push(`a catering quote (${esc(v('w-qd'))})`);if(W.buf==='none')bits.push(`no buffet (£${PR.minSpend} minimum spend at the bar)`);
     if(W.dj)bits.push('a DJ');if(!isFuneral())bits.push('door staff');
     d=`<b>${esc(label())}</b><br>${esc(when)}<br>${W.guests} guests<br>With ${bits.join(', ').replace(/, ([^,]*)$/,' and $1')}<br>Booked by ${esc(name)} · ${esc(v('w-mobile'))}`}
+  if(W.teen)d+=`<br><b>Warning given:</b> a 13th–20th birthday was mentioned first. They agreed we can cancel and keep all money paid if it turns out to be one.`;
   if(v('w-notes'))d+=`<br>Notes: ${esc(v('w-notes'))}`;
   $('wDesc').innerHTML=d;
   let t=p.rows.map(([k,a])=>`<tr><td>${esc(k)}</td><td>${money(a)}</td></tr>`).join('');
@@ -415,7 +422,7 @@ $('wSend').addEventListener('click',async()=>{
   try{
     let j;
     if(isKids())j=await api('/api/admin/book',{date:W.date,start:W.start,hours:W.end-W.start,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),child:v('w-child'),age:+v('w-age'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by'),payFull:W.full,confirm:true});
-    else j=await api('/api/admin/book-adult',{type:W.type,otherType:v('w-other'),birthday:+v('w-bday')||0,cater:W.buf,buffetFor:+v('w-bn')||0,soup:$('w-soup').checked,dj:!!W.dj,quoteDetails:v('w-qd'),date:W.date,start:W.start,end:W.end,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by')});
+    else j=await api('/api/admin/book-adult',{type:W.type,otherType:v('w-other'),birthday:+v('w-bday')||0,teenWarned:!!W.teen,cater:W.buf,buffetFor:+v('w-bn')||0,soup:$('w-soup').checked,dj:!!W.dj,quoteDetails:v('w-qd'),date:W.date,start:W.start,end:W.end,firstName:v('w-first'),lastName:v('w-last'),email:v('w-email'),mobile:v('w-mobile'),guests:W.guests,notes:v('w-notes'),takenBy:v('w-by')});
     if(j.booked){
       $('nDone').querySelector('h2').textContent='Booked';$('shareBox').hidden=true;
       $('nDoneMsg').innerHTML=`Added to the calendar.${j.emailed?` A confirmation has been emailed to <b>${esc(v('w-email'))}</b>${j.balance?`, with a Stripe link to pay the ${money(j.balance)}`:''}.`:' No email was sent.'}`;
