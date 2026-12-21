@@ -8,7 +8,9 @@ The website plus online kids party booking with a £50 deposit.
 3. They enter their details and pay the £50 deposit by card on Stripe's secure payment page.
 4. While they pay, the date shows in the calendar as "HOLD - awaiting deposit". If they don't pay within 30 minutes, the hold is removed.
 5. Once paid, the calendar event becomes "Kids party - [child] - DEPOSIT PAID" with all their details and the balance due.
-6. Only one kids party can be booked per day.
+6. One kids party a day: any event in the calendar on a date blocks that whole date. Customers only see free or booked.
+7. Kids parties are for up to the 12th birthday. Anything else goes through "Something else" as an email enquiry with no deposit.
+8. When a deposit is paid, the details are emailed to Lisa and the bar.
 
 ## Settings (environment variables)
 | Name | What it is |
@@ -18,6 +20,10 @@ The website plus online kids party booking with a £50 deposit.
 | GOOGLE_SERVICE_ACCOUNT_JSON | The key file for the Google service account, pasted in whole |
 | STRIPE_SECRET_KEY | From the Stripe dashboard > Developers > API keys |
 | STRIPE_WEBHOOK_SECRET | From the Stripe webhook pointing at SITE_URL/api/stripe/webhook (events: checkout.session.completed, checkout.session.expired) |
+| RESEND_API_KEY | From resend.com, with silverwingbar.co.uk verified. Sends booking confirmations and enquiries |
+| BOOKING_NOTIFY_TO | Optional. Who gets paid-booking emails (default Lisa.coleman1973@yahoo.co.uk,Silverwingbar@tiscali.co.uk) |
+| ENQUIRY_TO | Optional. Who gets enquiries (default Silverwingbar@tiscali.co.uk) |
+| EMAIL_FROM | Optional. Default "The Silverwing Bar <bookings@silverwingbar.co.uk>" |
 
 Optional booking rules (defaults in brackets): PARTY_DAYS (6,0 = Sat, Sun), PARTY_STARTS (12,13,14,15,16), PARTY_MIN_HOURS (2), PARTY_MAX_HOURS (4), PARTY_LATEST_FINISH (18), PARTY_PRICE_PER_HOUR (35), PARTY_DEPOSIT (50), PARTY_MIN_DAYS_AHEAD (7), PARTY_MAX_DAYS_AHEAD (180), PARTY_MAX_GUESTS (120).
 

@@ -84,20 +84,33 @@ function googleCalendar() {
   }
   return {
     ready: () => !!auth,
-    // All busy times (any event on the calendar blocks the time)
-    async busy(fromIso, toIso) {
-      const data = await call('POST', 'https://www.googleapis.com/calendar/v3/freeBusy', {
-        timeMin: fromIso, timeMax: toIso, timeZone: TZ, items: [{ id: calId }],
-      });
-      const c = data.calendars[calId];
-      if (c.errors) throw new Error('Calendar error: ' + JSON.stringify(c.errors));
-      return c.busy.map(b => ({ start: b.start, end: b.end }));
+    // Every event in the range (timed and all-day). Any event blocks its whole day.
+    async events(fromIso, toIso) {
+      const out = [];
+      let pageToken = '';
+      do {
+        const q = new URLSearchParams({ timeMin: fromIso, timeMax: toIso, singleEvents: 'true', maxResults: '2500' });
+        if (pageToken) q.set('pageToken', pageToken);
+        const data = await call('GET', `${base}/events?${q}`);
+        for (const e of data.items || []) {
+          if (e.status === 'cancelled') continue;
+          out.push({
+            id: e.id,
+            start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date,
+            allDay: !e.start?.dateTime,
+            type: e.extendedProperties?.private?.type, state: e.extendedProperties?.private?.state, created: e.created,
+          });
+        }
+        pageToken = data.nextPageToken || '';
+      } while (pageToken);
+      return out;
     },
-    // Kids party events we created (to allow one kids party per day)
-    async parties(fromIso, toIso) {
-      const q = new URLSearchParams({ timeMin: fromIso, timeMax: toIso, singleEvents: 'true', privateExtendedProperty: 'type=kidsparty', maxResults: '250' });
-      const data = await call('GET', `${base}/events?${q}`);
-      return (data.items || []).map(e => ({ id: e.id, start: e.start.dateTime, end: e.end.dateTime, state: e.extendedProperties?.private?.state, created: e.created }));
+    async get(id) {
+      try {
+        const e = await call('GET', `${base}/events/${encodeURIComponent(id)}`);
+        if (e.status === 'cancelled') return null;
+        return { id: e.id, state: e.extendedProperties?.private?.state };
+      } catch (err) { if (err.response?.status === 404 || err.response?.status === 410) return null; throw err; }
     },
     insert: ev => call('POST', `${base}/events`, ev),
     patch: (id, ev) => call('PATCH', `${base}/events/${encodeURIComponent(id)}`, ev),
@@ -110,13 +123,13 @@ function mockCalendar() {
   const overlaps = (a, b) => new Date(a.start) < new Date(b.end) && new Date(b.start) < new Date(a.end);
   return {
     ready: () => true,
-    events,
-    async busy(from, to) {
-      return [...events.values()].filter(e => overlaps(e, { start: from, end: to })).map(e => ({ start: e.start, end: e.end }));
+    store: events,
+    async events(from, to) {
+      return [...events.values()].filter(e => overlaps(e, { start: from, end: to }));
     },
-    async parties(from, to) {
-      return [...events.values()].filter(e => e.type === 'kidsparty' && overlaps(e, { start: from, end: to }));
-    },
+    async get(id) { return events.get(id) || null; },
+    // Test helper: add an ordinary event (not a kids party), e.g. a function or an all-day entry
+    addOther(start, end, allDay = false) { const id = crypto.randomUUID(); events.set(id, { id, start, end, allDay, summary: 'Other event', created: new Date().toISOString() }); return id; },
     async insert(ev) {
       const id = crypto.randomUUID();
       events.set(id, { id, start: ev.start.dateTime, end: ev.end.dateTime, summary: ev.summary, description: ev.description, type: ev.extendedProperties?.private?.type, state: ev.extendedProperties?.private?.state, created: new Date().toISOString() });
@@ -136,32 +149,66 @@ const stripe = !MOCK && env.STRIPE_SECRET_KEY ? new Stripe(env.STRIPE_SECRET_KEY
 const mockSessions = new Map();
 const paymentsReady = () => MOCK || !!(stripe && env.STRIPE_WEBHOOK_SECRET);
 
+// ---- Email: Resend, or captured in test mode ----
+const EMAIL_FROM = env.EMAIL_FROM || 'The Silverwing Bar <bookings@silverwingbar.co.uk>';
+const BOOKING_NOTIFY_TO = (env.BOOKING_NOTIFY_TO || 'Lisa.coleman1973@yahoo.co.uk,Silverwingbar@tiscali.co.uk').split(',').map(x => x.trim()).filter(Boolean);
+const ENQUIRY_TO = (env.ENQUIRY_TO || 'Silverwingbar@tiscali.co.uk').split(',').map(x => x.trim()).filter(Boolean);
+const emailReady = () => MOCK || !!env.RESEND_API_KEY;
+const mockEmails = [];
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// rows: [[label, value], ...]  -> plain text and a simple table
+async function sendEmail({ to, subject, intro, rows, replyTo }) {
+  const text = [intro, '', ...rows.map(([k, v]) => `${k}: ${v || '-'}`)].join('\n');
+  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#18211c"><p>${escHtml(intro)}</p><table cellpadding="6" style="border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="background:#f2f4f1;font-weight:bold;vertical-align:top">${escHtml(k)}</td><td style="white-space:pre-wrap">${escHtml(v || '-')}</td></tr>`).join('')}</table><p style="color:#666;font-size:13px">Sent automatically by silverwingbar.co.uk</p></div>`;
+  if (MOCK) { mockEmails.push({ to, subject, text, replyTo }); return; }
+  if (!env.RESEND_API_KEY) { console.warn('Email not sent (RESEND_API_KEY not set):', subject); return; }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: EMAIL_FROM, to, subject, text, html, ...(replyTo ? { reply_to: replyTo } : {}) }),
+  });
+  if (!r.ok) throw new Error(`Email failed (${r.status}): ${(await r.text()).slice(0, 300)}`);
+}
+
 // ---- Availability ----
 const isStale = p => p.state === 'hold' && Date.now() - new Date(p.created).getTime() > (RULES.holdMinutes + 5) * 60000;
 
-async function availability(fromDate, toDate) {
-  const fromIso = iso(fromDate, 0), toIso = iso(addDays(toDate, 1), 0);
-  const [busy, parties] = await Promise.all([calendar.busy(fromIso, toIso), calendar.parties(fromIso, toIso)]);
-  // Holds older than the payment window are abandoned: tidy them up and ignore them
-  const stale = parties.filter(isStale);
-  for (const p of stale) await calendar.remove(p.id).catch(() => {});
-  const busyLive = stale.length ? await calendar.busy(fromIso, toIso) : busy;
-  const partyDays = new Set(parties.filter(p => !isStale(p)).map(p => p.start.slice(0, 10)));
+const londonDate = d => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+// The UK dates an event touches. All-day events end the day after their last day; a timed event ending exactly at midnight doesn't touch the next day.
+function daysCovered(e) {
+  const days = [];
+  if (e.allDay) {
+    for (let d = e.start.slice(0, 10); d < e.end.slice(0, 10); d = addDays(d, 1)) days.push(d);
+    return days;
+  }
+  const first = londonDate(new Date(e.start));
+  const last = londonDate(new Date(new Date(e.end).getTime() - 1000));
+  for (let d = first; d <= last; d = addDays(d, 1)) days.push(d);
+  return days;
+}
 
+// Liveness: drop abandoned holds (and tidy them out of the calendar)
+async function liveEvents(fromIso, toIso) {
+  const all = await calendar.events(fromIso, toIso);
+  const stale = all.filter(e => e.type === 'kidsparty' && isStale(e));
+  for (const e of stale) await calendar.remove(e.id).catch(() => {});
+  return all.filter(e => !stale.includes(e));
+}
+
+// One kids party a day: any event in the calendar on a date blocks that whole date.
+// Customers only ever see free or not free, never what is booked.
+async function availability(fromDate, toDate) {
+  const events = await liveEvents(iso(addDays(fromDate, -1), 0), iso(addDays(toDate, 2), 0));
+  const blocked = new Set(events.flatMap(daysCovered));
   const out = {};
   for (let d = fromDate; d <= toDate; d = addDays(d, 1)) {
     if (!bookable(d)) continue;
     const starts = {};
-    if (!partyDays.has(d)) {
-      for (const s of RULES.starts) {
-        let best = 0;
-        for (let h = RULES.minHours; h <= RULES.maxHours && s + h <= RULES.latestFinish; h++) {
-          const a = new Date(iso(d, s)), b = new Date(iso(d, s + h));
-          const clash = busyLive.some(x => new Date(x.start) < b && a < new Date(x.end));
-          if (clash) break;
-          best = h;
-        }
-        if (best >= RULES.minHours) starts[s] = best; // longest booking that fits from this start time
+    if (!blocked.has(d)) {
+      for (const st of RULES.starts) {
+        const longest = Math.min(RULES.maxHours, RULES.latestFinish - st);
+        if (longest >= RULES.minHours) starts[st] = longest; // longest booking that fits from this start time
       }
     }
     out[d] = starts;
@@ -172,6 +219,7 @@ async function availability(fromDate, toDate) {
 // ---- App ----
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 // Stripe webhook needs the raw body, so it is registered before the JSON parser
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async (req, res) => {
@@ -195,6 +243,7 @@ app.use(express.json({ limit: '20kb' }));
 app.get('/api/config', (req, res) => {
   res.json({
     enabled: calendar.ready() && paymentsReady(),
+    enquiries: emailReady(),
     mock: MOCK,
     rules: { days: RULES.days, starts: RULES.starts, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
     today: todayLondon(),
@@ -225,12 +274,16 @@ app.post('/api/book', async (req, res) => {
   if (!calendar.ready() || !paymentsReady()) return res.status(503).json({ error: 'Online booking is not switched on yet. Please call us on 0131 443 3599.' });
   const b = req.body || {};
   const date = clean(b.date, 10), start = Number(b.start), hours = Number(b.hours);
-  const name = clean(b.name, 80), email = clean(b.email, 120), phone = clean(b.phone, 30);
-  const child = clean(b.child, 80), age = clean(b.age, 10), guests = Number(b.guests), notes = clean(b.notes, 600);
+  const firstName = clean(b.firstName, 40), lastName = clean(b.lastName, 40), email = clean(b.email, 120), phone = clean(b.mobile, 30);
+  const name = `${firstName} ${lastName}`.trim();
+  const child = clean(b.child, 60), age = Number(b.age), guests = Number(b.guests), notes = clean(b.notes, 450);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !bookable(date)) return res.status(400).json({ error: 'That date cannot be booked online.' });
   if (!RULES.starts.includes(start) || !Number.isInteger(hours) || hours < RULES.minHours || hours > RULES.maxHours || start + hours > RULES.latestFinish)
     return res.status(400).json({ error: 'Please choose a valid start time and length.' });
-  if (!name || !phone || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Please fill in your name, phone number and a valid email.' });
+  if (!firstName || !lastName) return res.status(400).json({ error: 'Please enter your first and last name.' });
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+  if (!/^[+\d][\d\s()-]{8,}$/.test(phone)) return res.status(400).json({ error: 'Please enter a valid mobile number.' });
+  if (!Number.isInteger(age) || age < 1 || age > 12) return res.status(400).json({ error: 'Kids parties are for birthdays up to the 12th birthday only.' });
   if (!Number.isInteger(guests) || guests < 1 || guests > RULES.maxGuests) return res.status(400).json({ error: `Please enter the number of guests (1 to ${RULES.maxGuests}).` });
   if (b.confirm !== true) return res.status(400).json({ error: 'Please tick the box to confirm this is a kids party.' });
 
@@ -244,7 +297,7 @@ app.post('/api/book', async (req, res) => {
     const details = [
       `Kids party booked online`,
       `Customer: ${name}`, `Phone: ${phone}`, `Email: ${email}`,
-      `Child: ${child || '-'}${age ? ` (turning ${age})` : ''}`, `Guests: ${guests}`,
+      `Child: ${child || '-'} (turning ${age})`, `Guests: ${guests}`,
       `Time: ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`,
       `Hire: £${total} (${hours} x £${RULES.perHour})`, `Deposit: £${RULES.deposit}`, `Balance due: £${balance}`,
       `Notes: ${notes || '-'}`,
@@ -252,7 +305,7 @@ app.post('/api/book', async (req, res) => {
 
     // Hold the slot while they pay
     const ev = await calendar.insert({
-      summary: `HOLD - ${surname(name)} Kids party - awaiting deposit`,
+      summary: `HOLD - ${surname(lastName)} Kids party - awaiting deposit`,
       description: details + `\n\nStatus: waiting for £${RULES.deposit} deposit. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`,
       start: { dateTime: iso(date, start), timeZone: TZ },
       end: { dateTime: iso(date, start + hours), timeZone: TZ },
@@ -261,14 +314,16 @@ app.post('/api/book', async (req, res) => {
     });
 
     // Double booking guard: if two people held the same slot at the same moment, the later one gives way
-    const parties = await calendar.parties(iso(date, 0), iso(addDays(date, 1), 0));
-    const live = parties.filter(p => !isStale(p)).sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id));
-    if (live.length > 1 && live[0].id !== ev.id) {
+    const sameDay = (await liveEvents(iso(addDays(date, -1), 0), iso(addDays(date, 2), 0))).filter(e => daysCovered(e).includes(date));
+    const others = sameDay.filter(e => e.id !== ev.id);
+    const mine = sameDay.find(e => e.id === ev.id) || { created: new Date().toISOString(), id: ev.id };
+    const beaten = others.some(e => e.type !== 'kidsparty' || e.created < mine.created || (e.created === mine.created && e.id < mine.id));
+    if (beaten) {
       await calendar.remove(ev.id);
       return res.status(409).json({ error: 'Sorry, that date has just been taken. Please pick another.' });
     }
 
-    const meta = { eventId: ev.id, date, start: String(start), hours: String(hours), name, phone, child, guests: String(guests), total: String(total), balance: String(balance) };
+    const meta = { eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
     let url;
     if (MOCK) {
       const id = 'mock_' + crypto.randomUUID();
@@ -312,6 +367,33 @@ app.post('/api/book', async (req, res) => {
   }
 });
 
+// Enquiries go straight to the bar's email. Simple limit: 5 per visitor per 10 minutes.
+const recent = new Map();
+app.post('/api/enquiry', async (req, res) => {
+  if (!emailReady()) return res.status(503).json({ error: 'Enquiries by email are not switched on yet.' });
+  const b = req.body || {};
+  if (clean(b.website, 50)) return res.json({ ok: true }); // hidden field only robots fill in
+  const ip = req.ip || 'x', now = Date.now();
+  const times = (recent.get(ip) || []).filter(t => now - t < 600000);
+  if (times.length >= 5) return res.status(429).json({ error: 'Too many enquiries. Please call us on 0131 443 3599.' });
+  const f = k => clean(b[k], k === 'message' ? 1500 : 120);
+  const name = `${f('firstName')} ${f('lastName')}`.trim() || f('name');
+  const email = f('email'), phone = f('mobile') || f('phone');
+  if (!name) return res.status(400).json({ error: 'Please enter your name.' });
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && !phone) return res.status(400).json({ error: 'Please enter an email address or phone number so we can reply.' });
+  const kind = b.kind === 'function' ? 'Function suite enquiry' : 'Booking enquiry (not a kids party)';
+  const rows = [['Name', name], ['Mobile / phone', phone], ['Email', email], ['Date wanted', f('date')], ['Type of event', f('eventType')],
+    ['Guests', f('guests')], ['Suite', f('suite')], ['Catering', f('catering')], ['Message', f('message')]].filter(([, v]) => v);
+  try {
+    await sendEmail({ to: ENQUIRY_TO, subject: `${kind}: ${name}${f('date') ? ' - ' + f('date') : ''}`, intro: `New ${kind.toLowerCase()} from silverwingbar.co.uk. Reply to this email to answer the customer.`, rows, replyTo: /@/.test(email) ? email : undefined });
+    times.push(now); recent.set(ip, times);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Enquiry email error', e.message);
+    res.status(502).json({ error: 'Sorry, that did not send. Please call us on 0131 443 3599.' });
+  }
+});
+
 // Customer pressed back on the payment page: free the date straight away
 app.get('/api/book/cancel', async (req, res) => {
   const id = clean(req.query.session, 300);
@@ -331,20 +413,34 @@ async function handlePaymentEvent(type, session) {
   const m = session.metadata || {};
   if (!m.eventId) return;
   if (type === 'checkout.session.completed' && session.payment_status === 'paid') {
+    const current = await calendar.get(m.eventId);
+    if (current && current.state === 'paid') return; // Stripe can send the same message twice: only act once
     const start = Number(m.start), hours = Number(m.hours);
-    await calendar.patch(m.eventId, {
-      summary: `${surname(m.name)} Kids party - DEPOSIT PAID`,
-      description: [
-        `Kids party booked online - deposit PAID`,
-        `Customer: ${m.name}`, `Phone: ${m.phone}`, `Email: ${session.customer_email || session.customer_details?.email || '-'}`,
-        `Child: ${m.child || '-'}`, `Guests: ${m.guests}`,
-        `Time: ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`,
-        `Hire: £${m.total}`, `Deposit paid: £${RULES.deposit}`, `Balance due on the day: £${m.balance}`,
-        `Payment reference: ${session.payment_intent || session.id}`,
-      ].join('\n'),
+    const email = m.email || session.customer_email || session.customer_details?.email || '';
+    const ref = session.payment_intent || session.id;
+    const rows = [
+      ['Name', m.name], ['Mobile', m.phone], ['Email', email],
+      ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
+      ['Child', `${m.child || '-'}${m.age ? ` (turning ${m.age})` : ''}`], ['Guests', m.guests],
+      ['Hire', `£${m.total}`], ['Deposit paid', `£${RULES.deposit}`], ['Balance due on the day', `£${m.balance}`],
+      ['Notes', m.notes], ['Payment reference', ref],
+    ];
+    const event = {
+      summary: `${surname(m.lastName || m.name)} Kids party - DEPOSIT PAID`,
+      description: ['Kids party booked online - deposit PAID', ...rows.map(([k, v]) => `${k}: ${v || '-'}`)].join('\n'),
       status: 'confirmed',
       extendedProperties: { private: { type: 'kidsparty', state: 'paid', session: session.id } },
-    });
+    };
+    if (current) await calendar.patch(m.eventId, event);
+    else await calendar.insert({ ...event, start: { dateTime: iso(m.date, start), timeZone: TZ }, end: { dateTime: iso(m.date, start + hours), timeZone: TZ } }); // hold was tidied away: put the booking back
+    try {
+      await sendEmail({
+        to: BOOKING_NOTIFY_TO,
+        subject: `Kids party booked: ${surname(m.lastName || m.name)} - ${fmtDate(m.date)}`,
+        intro: 'A kids party has been booked online and the deposit has been paid.',
+        rows, replyTo: email || undefined,
+      });
+    } catch (e) { console.error('Booking email error', e.message); } // the booking still stands if the email fails
   } else if (type === 'checkout.session.expired') {
     await calendar.remove(m.eventId);
   }
@@ -374,7 +470,9 @@ if (MOCK) {
     if (s && s.status === 'open') { s.status = 'expired'; await handlePaymentEvent('checkout.session.expired', s); }
     res.json({ ok: true });
   });
-  app.get('/mock/events', (req, res) => res.json([...calendar.events.values()]));
+  app.get('/mock/events', (req, res) => res.json([...calendar.store.values()]));
+  app.get('/mock/emails', (req, res) => res.json(mockEmails));
+  app.post('/mock/other', express.json(), (req, res) => res.json({ id: calendar.addOther(req.body.start, req.body.end, !!req.body.allDay) }));
 }
 
 // Booking details for the confirmation page

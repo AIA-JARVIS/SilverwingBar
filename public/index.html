@@ -12,6 +12,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1a15);--ink:light-dark(#18211c,#eef1ee);--soft:light-dark(#4b5650,#b9c3bd);--green:#173a2b;--green2:#21503b;--brass:#c9a04a;--silver:#d3d8dc;--panel:light-dark(#f2f4f1,#16241d);--line:light-dark(#d9ded9,#2a3a32)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html{scroll-padding-top:72px;scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Lato,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:"Playfair Display",Georgia,serif;line-height:1.08;margin:0 0 .4em}
@@ -261,6 +262,15 @@ form .btn{grid-column:1/-1;justify-self:start}
 
 <style>
 #kids-parties{background:var(--panel)}
+.warn{border:2px solid var(--brass);background:light-dark(#fbf3df,#2a2414);border-radius:12px;padding:12px 14px;font-size:15px;margin:0 0 14px}
+.qlabel{margin:0 0 6px;font-weight:700}
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.choice button{min-height:56px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font:700 16px Lato,sans-serif;cursor:pointer;padding:8px 10px}
+.choice button small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.choice button[aria-checked=true]{background:var(--green);border-color:var(--green);color:#fff}
+.choice button[aria-checked=true] small{color:#dfe7e2}
+.key i.x{background:var(--line)}
+.ok-box{grid-column:1/-1;background:var(--green);color:#fff;border-radius:12px;padding:16px}
 .kidsgal{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px}
 .kidsgal .ph{aspect-ratio:auto;height:clamp(200px,24vw,320px)}
 @media(max-width:760px){.kidsgal{grid-template-columns:1fr 1fr}.kidsgal .ph:first-child,.kidsgal .ph:last-child{grid-column:span 2}.kidsgal .ph{height:200px}}
@@ -307,15 +317,22 @@ form .btn{grid-column:1/-1;justify-self:start}
       <p>Book your child's party online. Pick a free date, choose your times and secure it with a deposit.</p>
       <div class="price"><div><b>£50</b>deposit to secure your date</div></div>
       <ol class="steps"><li>Choose a free date and start time</li><li>Pick how many hours you need</li><li>Fill in your details and pay the £50 deposit by card</li><li>The rest of the hire is paid on the day</li></ol>
-      <p style="margin-top:18px">Booking for something other than a kids party? Use the <a href="#function-suite"><b>function suite enquiry</b></a> instead.</p>
+      <p style="margin-top:18px">Booking something other than a kids party? Choose <b>Something else</b> in the booking box and send us an enquiry. No deposit is taken.</p>
     </div>
     <div class="bk-box" id="kbox">
       <h3>Book a kids party</h3>
+      <div class="warn" role="note"><b>Kids parties only, up to the 12th birthday.</b> If a booking turns out not to be a kids party, we will not open the venue and the deposit will be kept.</div>
+      <p class="qlabel">What are you booking?</p>
+      <div class="choice" role="radiogroup" aria-label="What are you booking?">
+        <button type="button" role="radio" aria-checked="true" id="cKids">Kids party<small>up to 12th birthday</small></button>
+        <button type="button" role="radio" aria-checked="false" id="cOther">Something else<small>send us an enquiry</small></button>
+      </div>
+      <div id="kidsPath">
       <div id="kOffline" class="offline" hidden>Online kids party booking is coming soon. For now, call us on <a href="tel:01314433599" style="color:#fff"><b>0131 443 3599</b></a> or message us on Facebook to book a kids party.</div>
       <div id="kLive">
         <div class="cal-head"><button type="button" id="kPrev" aria-label="Previous month">&#8249;</button><b id="kMonth" aria-live="polite"></b><button type="button" id="kNext" aria-label="Next month">&#8250;</button></div>
         <div class="grid7" id="kGrid"></div>
-        <div class="key"><span><i></i>Available</span><span id="kNote">Saturdays and Sundays</span></div>
+        <div class="key"><span><i></i>Available</span><span><i class="x"></i>Booked</span><span id="kNote">Saturdays and Sundays</span></div>
         <div class="stage" id="kTime" hidden>
           <h4 id="kDateLabel"></h4>
           <p style="margin:0;font-size:15px">Start time</p>
@@ -326,18 +343,35 @@ form .btn{grid-column:1/-1;justify-self:start}
         </div>
         <form class="stage kform" id="kForm" hidden novalidate>
           <h4 class="full">Your details</h4>
-          <label>Your name<input id="k-name" autocomplete="name" required></label>
-          <label>Phone<input id="k-phone" type="tel" autocomplete="tel" required></label>
-          <label class="full">Email (for your receipt)<input id="k-email" type="email" autocomplete="email" required></label>
+          <label>First name<input id="k-first" autocomplete="given-name" required></label>
+          <label>Last name<input id="k-last" autocomplete="family-name" required></label>
+          <label>Email<input id="k-email" type="email" autocomplete="email" required></label>
+          <label>Mobile number<input id="k-mobile" type="tel" autocomplete="tel" required></label>
           <label>Child's name<input id="k-child"></label>
-          <label>Age they're turning<input id="k-age" inputmode="numeric"></label>
+          <label>Age they're turning<select id="k-age" required><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
           <label class="full">Number of guests (adults and children)<input id="k-guests" type="number" min="1" inputmode="numeric" required></label>
           <label class="full">Anything else? (catering, theme, etc.)<textarea id="k-notes"></textarea></label>
-          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this booking is for a kids party. The £50 deposit secures the date and the balance is paid on the day.</label>
+          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this is a party for a child's birthday, up to their 12th birthday. I understand that if it is not a kids party, the venue will not be opened and the £50 deposit will be kept.</label>
           <button class="btn bk" type="submit" id="kPay" style="margin-top:4px">Pay £50 deposit</button>
           <p class="err full" id="kErr" role="alert"></p>
         </form>
       </div>
+      </div>
+      <form class="stage kform" id="eForm" hidden novalidate>
+        <h4 class="full">Send us an enquiry</h4>
+        <p class="full" style="margin:0;font-size:15px">For anything other than a kids party. No deposit is taken: we'll get back to you to talk it through.</p>
+        <label>First name<input id="e-first" autocomplete="given-name" required></label>
+        <label>Last name<input id="e-last" autocomplete="family-name" required></label>
+        <label>Email<input id="e-email" type="email" autocomplete="email" required></label>
+        <label>Mobile number<input id="e-mobile" type="tel" autocomplete="tel" required></label>
+        <label>Date you're looking at<input id="e-date" type="date"></label>
+        <label>Number of guests<input id="e-guests" type="number" min="1" inputmode="numeric"></label>
+        <label class="full">What's the event?<input id="e-type" placeholder="e.g. 40th birthday, christening, work night out"></label>
+        <label class="full">Anything else we should know?<textarea id="e-msg"></textarea></label>
+        <input id="e-website" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;height:1px;width:1px">
+        <button class="btn bk" type="submit" id="eSend" style="margin-top:4px">Send enquiry</button>
+        <div class="err full" id="eErr" role="alert"></div>
+      </form>
     </div>
   </div>
   <div class="wrap"><h3 class="bh">Kids parties at the Silverwing</h3><div class="kidsgal"><button type="button" class="ph" data-src="img/kids-halloween-uv.jpg" data-alt="A Halloween glow party with a UV bouncy castle, pumpkins and disco lights"><img src="img/kids-halloween-uv.jpg" alt="A Halloween glow party with a UV bouncy castle, pumpkins and disco lights" loading="lazy"></button><button type="button" class="ph" data-src="img/kids-castle-bubble.jpg" data-alt="A pink bouncy castle and bubble house with a balloon arch"><img src="img/kids-castle-bubble.jpg" alt="A pink bouncy castle and bubble house with a balloon arch" loading="lazy"></button><button type="button" class="ph" data-src="img/kids-softplay.jpg" data-alt="A pink bouncy castle with soft play, ride-on cars and a ball pit"><img src="img/kids-softplay.jpg" alt="A pink bouncy castle with soft play, ride-on cars and a ball pit" loading="lazy"></button><button type="button" class="ph" data-src="img/kids-under-the-sea.jpg" data-alt="An under-the-sea party with jellyfish lanterns, beach balls and a white bouncy castle"><img src="img/kids-under-the-sea.jpg" alt="An under-the-sea party with jellyfish lanterns, beach balls and a white bouncy castle" loading="lazy"></button></div></div>
@@ -530,14 +564,16 @@ if(!matchMedia('(prefers-reduced-motion:reduce)').matches)timer=setInterval(()=>
 const f=document.getElementById('enq'), done=document.getElementById('done');
 const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const TO='Silverwingbar@tiscali.co.uk';
-f.addEventListener('submit',e=>{e.preventDefault();
+f.addEventListener('submit',async e=>{e.preventDefault();
   const v=id=>document.getElementById(id).value.trim();
   if(!v('f-name')||!v('f-phone')||!v('f-date')){done.className='done show';done.innerHTML='Please fill in your name, phone number and the date of your event.';return}
-  const txt=`Function suite enquiry\nName: ${v('f-name')}\nPhone: ${v('f-phone')}\nEmail: ${v('f-email')||'-'}\nDate: ${v('f-date')}\nGuests: ${v('f-guests')||'-'}\nEvent: ${v('f-type')}\nSuite: ${v('f-suite')}\nCatering: ${v('f-cater')}\nNotes: ${v('f-msg')||'-'}`;
-  const href=`mailto:${TO}?subject=${encodeURIComponent('Function suite enquiry - '+v('f-date'))}&body=${encodeURIComponent(txt)}`;
+  const btn=f.querySelector('button[type=submit]');btn.disabled=true;btn.textContent='Sending…';
+  const r=await sendEnquiry({kind:'function',name:v('f-name'),phone:v('f-phone'),email:v('f-email'),date:v('f-date'),guests:v('f-guests'),eventType:v('f-type'),suite:v('f-suite'),catering:v('f-cater'),message:v('f-msg')});
+  btn.disabled=false;btn.textContent='Send enquiry';
   done.className='done show';
-  done.innerHTML=`<b>Nearly done, ${esc(v('f-name'))}.</b> Press the button below to send your enquiry from your email app to <b>${TO}</b>.<pre>${esc(txt)}</pre><a class="btn" href="${href}">Send enquiry by email</a> <button type="button" class="btn ghost" id="copy">Copy details</button><p style="margin:12px 0 0">Or copy your details and send them to us on <a href="https://m.me/TheSilverwingBar" style="color:#fff;font-weight:700">Facebook Messenger</a>.</p>`;
-  document.getElementById('copy').addEventListener('click',ev=>{navigator.clipboard.writeText(txt).then(()=>ev.target.textContent='Copied',()=>ev.target.textContent='Copy not available')});
+  if(r.ok){done.innerHTML=`<b>Thanks, ${esc(v('f-name'))}.</b> Your enquiry has been sent to the bar. We'll be in touch soon.`;f.reset()}
+  else if(r.fallback)done.innerHTML=r.fallback;
+  else done.textContent=r.error;
 });
 const phs=[...document.querySelectorAll('.ph')], lb=document.getElementById('lb'), li=document.getElementById('lbimg'), lc=document.getElementById('lbcap');
 let pi=0;
@@ -548,6 +584,20 @@ document.getElementById('lbprev').addEventListener('click',()=>show(pi-1));
 document.getElementById('lbnext').addEventListener('click',()=>show(pi+1));
 lb.addEventListener('click',e=>{if(e.target===lb)lb.close()});
 lb.addEventListener('keydown',e=>{if(e.key==='ArrowRight')show(pi+1);if(e.key==='ArrowLeft')show(pi-1)});
+/* ---- Enquiries: sent straight to the bar's email, or via the customer's email app if that's not switched on ---- */
+const ENQ_TO='Silverwingbar@tiscali.co.uk';
+async function sendEnquiry(data){
+  try{
+    const r=await fetch('/api/enquiry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    if(r.ok)return{ok:true};
+    const j=await r.json().catch(()=>({}));
+    if(r.status!==503&&r.status!==404)return{error:j.error||'Sorry, that did not send. Please call us on 0131 443 3599.'};
+  }catch(e){}
+  const lines=Object.entries({Name:`${data.firstName||''} ${data.lastName||''}`.trim()||data.name,Mobile:data.mobile||data.phone,Email:data.email,Date:data.date,Event:data.eventType,Guests:data.guests,Suite:data.suite,Catering:data.catering,Notes:data.message}).filter(([,v])=>v).map(([k,v])=>`${k}: ${v}`).join('\n');
+  const href=`mailto:${ENQ_TO}?subject=${encodeURIComponent((data.kind==='function'?'Function suite enquiry':'Booking enquiry')+' - '+(data.date||''))}&body=${encodeURIComponent(lines)}`;
+  return{fallback:`Press the button to send your enquiry from your email app to <b>${ENQ_TO}</b>, or call us on <a href="tel:01314433599" style="color:#fff"><b>0131 443 3599</b></a>.<br><a class="btn bk" style="margin-top:10px" href="${href}">Send enquiry by email</a>`};
+}
+
 /* ---- Kids party booking ---- */
 const K={cfg:null,month:null,cache:{},date:null,start:null,hours:null};
 const $=id=>document.getElementById(id);
@@ -625,15 +675,32 @@ if($('kbox')){
   $('kNext').addEventListener('click',()=>{K.month=new Date(K.month.getFullYear(),K.month.getMonth()+1,1);kMonth()});
   $('kForm').addEventListener('submit',async e=>{e.preventDefault();
     const v=id=>$(id).value.trim(), err=$('kErr');err.textContent='';
-    if(!v('k-name')||!v('k-phone')||!v('k-email')||!v('k-guests')){err.textContent='Please fill in your name, phone, email and number of guests.';return}
+    if(!v('k-first')||!v('k-last')||!v('k-email')||!v('k-mobile')||!v('k-age')||!v('k-guests')){err.textContent='Please fill in your first and last name, email, mobile, the age they are turning and the number of guests.';return}
     if(!$('k-confirm').checked){err.textContent='Please tick the box to confirm this is a kids party.';return}
     const btn=$('kPay');btn.disabled=true;btn.textContent='Taking you to payment…';
+    const reset=()=>{btn.disabled=false;btn.textContent=`Pay £${K.cfg.rules.deposit} deposit`};
     try{
-      const r=await fetch('/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:K.date,start:K.start,hours:K.hours,name:v('k-name'),phone:v('k-phone'),email:v('k-email'),child:v('k-child'),age:v('k-age'),guests:+v('k-guests'),notes:v('k-notes'),confirm:true})});
+      const r=await fetch('/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:K.date,start:K.start,hours:K.hours,firstName:v('k-first'),lastName:v('k-last'),email:v('k-email'),mobile:v('k-mobile'),child:v('k-child'),age:+v('k-age'),guests:+v('k-guests'),notes:v('k-notes'),confirm:true})});
       const j=await r.json();
-      if(!r.ok){err.textContent=j.error||'Something went wrong.';if(r.status===409){delete K.cache[K.date.slice(0,7)];K.date=null;$('kTime').hidden=true;$('kForm').hidden=true;kMonth()}btn.disabled=false;btn.textContent=`Pay £${K.cfg.rules.deposit} deposit`;return}
+      if(!r.ok){err.textContent=j.error||'Something went wrong.';if(r.status===409){delete K.cache[K.date.slice(0,7)];K.date=null;$('kTime').hidden=true;$('kForm').hidden=true;kMonth()}reset();return}
       location.href=j.url;
-    }catch(x){err.textContent='Could not connect. Please try again or call us on 0131 443 3599.';btn.disabled=false;btn.textContent=`Pay £${K.cfg.rules.deposit} deposit`}
+    }catch(x){err.textContent='Could not connect. Please try again or call us on 0131 443 3599.';reset()}
+  });
+  const pick=kids=>{$('cKids').setAttribute('aria-checked',kids);$('cOther').setAttribute('aria-checked',!kids);$('kidsPath').hidden=!kids;$('eForm').hidden=kids;document.querySelector('#kbox h3').textContent=kids?'Book a kids party':'Booking enquiry'};
+  $('cKids').addEventListener('click',()=>pick(true));
+  $('cOther').addEventListener('click',()=>pick(false));
+  $('eForm').addEventListener('submit',async e=>{e.preventDefault();
+    const v=id=>$(id).value.trim(), err=$('eErr');err.textContent='';err.className='err full';
+    if(!v('e-first')||!v('e-last')){err.textContent='Please enter your first and last name.';return}
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v('e-email'))){err.textContent='Please enter a valid email address.';return}
+    if(!v('e-mobile')){err.textContent='Please enter your mobile number.';return}
+    const data={kind:'other',firstName:v('e-first'),lastName:v('e-last'),email:v('e-email'),mobile:v('e-mobile'),date:v('e-date'),guests:v('e-guests'),eventType:v('e-type'),message:v('e-msg'),website:v('e-website')};
+    const btn=$('eSend');btn.disabled=true;btn.textContent='Sending…';
+    const r=await sendEnquiry(data);
+    btn.disabled=false;btn.textContent='Send enquiry';
+    if(r.ok){$('eForm').reset();err.className='ok-box';err.textContent=`Thanks ${data.firstName}, your enquiry has been sent. We'll be in touch soon.`}
+    else if(r.fallback){err.className='ok-box';err.innerHTML=r.fallback}
+    else err.textContent=r.error;
   });
   kInit();
 }
