@@ -178,8 +178,12 @@ const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '
 // rows: [[label, value], ...]  -> plain text and a simple table
 async function sendEmail({ to, subject, intro, rows, replyTo }) {
   const text = [intro, '', ...rows.map(([k, v]) => `${k}: ${v || '-'}`)].join('\n');
-  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#18211c"><p>${escHtml(intro)}</p><table cellpadding="6" style="border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="background:#f2f4f1;font-weight:bold;vertical-align:top">${escHtml(k)}</td><td style="white-space:pre-wrap">${escHtml(v || '-')}</td></tr>`).join('')}</table><p style="color:#666;font-size:13px">Sent automatically by silverwingbar.co.uk</p></div>`;
-  if (MOCK) { mockEmails.push({ to, subject, text, replyTo }); return; }
+  // Links are clickable; a payment link becomes a big "Pay now" button
+  const cell = (k, v) => escHtml(v || '-').replace(/https?:\/\/[^\s<]+/g, url => /pay/i.test(k)
+    ? `<a href="${url}" style="display:inline-block;background:#c9a04a;color:#173a2b;font-weight:bold;text-decoration:none;padding:12px 22px;border-radius:8px;margin:4px 0">Pay now securely</a><br><a href="${url}" style="color:#173a2b;font-size:12px;word-break:break-all">${url}</a>`
+    : `<a href="${url}" style="color:#173a2b">${url}</a>`);
+  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#18211c"><p>${escHtml(intro)}</p><table cellpadding="6" style="border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="background:#f2f4f1;font-weight:bold;vertical-align:top">${escHtml(k)}</td><td style="white-space:pre-wrap">${cell(k, v)}</td></tr>`).join('')}</table><p style="color:#666;font-size:13px">Sent automatically by silverwingbar.co.uk</p></div>`;
+  if (MOCK) { mockEmails.push({ to, subject, text, html, replyTo }); return; }
   if (!env.RESEND_API_KEY) { console.warn('Email not sent (RESEND_API_KEY not set):', subject); return; }
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
