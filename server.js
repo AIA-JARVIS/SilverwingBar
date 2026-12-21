@@ -216,6 +216,9 @@ app.get('/api/availability', async (req, res) => {
   }
 });
 
+// Surname = last word of the name the customer typed ("Lisa Coleman" -> "Coleman")
+const surname = n => { const w = String(n || '').trim().split(/\s+/).filter(Boolean); return w.length ? w[w.length - 1].replace(/^./, c => c.toUpperCase()) : 'Online'; };
+
 const clean = (v, n = 200) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
 app.post('/api/book', async (req, res) => {
@@ -249,7 +252,7 @@ app.post('/api/book', async (req, res) => {
 
     // Hold the slot while they pay
     const ev = await calendar.insert({
-      summary: `HOLD - awaiting deposit - Kids party (${name})`,
+      summary: `HOLD - ${surname(name)} Kids party - awaiting deposit`,
       description: details + `\n\nStatus: waiting for £${RULES.deposit} deposit. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`,
       start: { dateTime: iso(date, start), timeZone: TZ },
       end: { dateTime: iso(date, start + hours), timeZone: TZ },
@@ -323,7 +326,7 @@ async function handlePaymentEvent(type, session) {
   if (type === 'checkout.session.completed' && session.payment_status === 'paid') {
     const start = Number(m.start), hours = Number(m.hours);
     await calendar.patch(m.eventId, {
-      summary: `Kids party - ${m.child || m.name} - DEPOSIT PAID`,
+      summary: `${surname(m.name)} Kids party - DEPOSIT PAID`,
       description: [
         `Kids party booked online - deposit PAID`,
         `Customer: ${m.name}`, `Phone: ${m.phone}`, `Email: ${session.customer_email || session.customer_details?.email || '-'}`,
