@@ -273,7 +273,12 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), async
     return res.status(400).send('Bad signature');
   }
   try {
-    await handlePaymentEvent(event.type, event.data.object);
+    const obj = event.data.object;
+    if (obj.payment_link && !obj.metadata?.eventId) {
+      const link = await stripe.paymentLinks.retrieve(obj.payment_link);
+      obj.metadata = { ...(obj.metadata || {}), ...(link.metadata || {}) };
+    }
+    await handlePaymentEvent(event.type, obj);
     res.json({ received: true });
   } catch (e) {
     console.error('Webhook error', e);
@@ -482,7 +487,13 @@ async function handlePaymentEvent(type, session, sample = null) {
       full ? ['Hire paid', `£${m.total} (paid in full when booking)`] : ['Hire to pay', `£${m.total}, online by ${fmtDeadline(m.date, start)}`],
       ['Notes', m.notes], ['Payment reference', ref],
     ];
-    const props = { type: 'kidsparty', state: 'paid', session: session.id, bal: full ? 'paid' : 'due', full: full ? '1' : '0', pi: String(ref).slice(0, 100),
+    // Stripe payment link for the hire (deposit-only bookings), made once and sent in every email
+    let plk = '', plu = '';
+    if (!full && !sample) {
+      try { ({ id: plk, url: plu } = await makeBalanceLink(m.eventId, Number(m.total), m.date, start, hours, email)); }
+      catch (e) { console.error('Payment link error (falling back to the website page)', e.message); }
+    }
+    const props = { ...(plk ? { plk, plu } : {}), type: 'kidsparty', state: 'paid', session: session.id, bal: full ? 'paid' : 'due', full: full ? '1' : '0', pi: String(ref).slice(0, 100),
       email: email.slice(0, 120), fn: (m.firstName || '').slice(0, 40), ln: (m.lastName || m.name || '').slice(0, 40),
       date: m.date, start: String(start), hours: String(hours), total: String(m.total),
       ...(!full && Date.now() >= reminderMs(m.date, start) ? { rem: '1' } : {}) }; // booked inside the party week: the confirmation email is the first reminder
@@ -515,7 +526,7 @@ async function handlePaymentEvent(type, session, sample = null) {
             ['Deposit paid', `£${RULES.deposit} (returnable)`],
             ...(full ? [['Hire paid', `£${m.total}`]] : [
               ['Hire to pay', `£${m.total}`],
-              ['Pay your hire', `In the week of your party, online here:\n${payLink(eventId)}`],
+              ['Pay your hire', `In the week of your party, pay securely with Stripe here:\n${plu || payLink(eventId)}`],
               ['Payment deadline', `${fmtDeadline(m.date, start)}. If the hire is not paid by then, the party is cancelled and the deposit is kept.`],
             ]),
             ['Your deposit', `Your £${RULES.deposit} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`],
@@ -536,6 +547,30 @@ async function handlePaymentEvent(type, session, sample = null) {
 const LINK_KEY = crypto.createHash('sha256').update('silverwing-balance:' + (env.LINK_SECRET || env.STRIPE_SECRET_KEY || 'mock')).digest();
 const linkToken = id => crypto.createHmac('sha256', LINK_KEY).update(String(id)).digest('hex').slice(0, 32);
 const payLink = id => `${SITE_URL}/pay-balance.html?b=${encodeURIComponent(id)}&t=${linkToken(id)}`;
+const mockLinks = new Map();
+async function makeBalanceLink(eventId, total, date, start, hours, email) {
+  const meta = { kind: 'balance', eventId, date, total: String(total) };
+  const desc = `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`;
+  if (MOCK) {
+    const id = 'plink_' + crypto.randomUUID().slice(0, 8);
+    mockLinks.set(id, { id, active: true, used: false, meta, total });
+    return { id, url: `${SITE_URL}/mock-link?id=${id}` };
+  }
+  const price = await stripe.prices.create({ currency: 'gbp', unit_amount: Math.round(total * 100), product_data: { name: `Kids party hire - ${desc}` } });
+  const link = await stripe.paymentLinks.create({
+    line_items: [{ price: price.id, quantity: 1 }],
+    metadata: meta,
+    payment_intent_data: { metadata: meta, description: `Kids party hire ${date}` },
+    restrictions: { completed_sessions: { limit: 1 } },
+    after_completion: { type: 'redirect', redirect: { url: payLink(eventId) + '&paid=1' } },
+  });
+  return { id: link.id, url: email ? `${link.url}?prefilled_email=${encodeURIComponent(email)}` : link.url };
+}
+async function closeBalanceLink(id) {
+  if (!id) return;
+  if (MOCK) { const l = mockLinks.get(id); if (l) l.active = false; return; }
+  await stripe.paymentLinks.update(id, { active: false }).catch(e => console.error('Could not switch off payment link', e.message));
+}
 const tokenOk = (id, t) => typeof t === 'string' && t.length === 32 && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(linkToken(id)));
 const partyStartMs = (date, start) => new Date(iso(date, start)).getTime();
 const deadlineMs = (date, start) => partyStartMs(date, start) - RULES.balanceDeadlineHours * 3600000;
@@ -583,6 +618,7 @@ app.post('/api/balance/pay', async (req, res) => {
     if (info.status === 'paid') return res.status(409).json({ error: 'This has already been paid. Thank you!' });
     if (info.status === 'closed') return res.status(409).json({ error: 'The deadline to pay has passed. Please call us on 0131 443 3599.' });
     const meta = { kind: 'balance', eventId: id, date: p.date, total: String(info.total) };
+    if (p.plk && p.plu && !MOCK) return res.json({ url: p.plu });
     const back = payLink(id);
     if (MOCK) {
       const sid = 'mock_' + crypto.randomUUID();
@@ -609,6 +645,7 @@ async function balancePaid(id, session) {
   const e = await calendar.get(id);
   if (!e || e.props?.bal === 'paid') return;
   const p = e.props, name = surname(p.ln), ref = session.payment_intent || session.id;
+  await closeBalanceLink(p.plk);
   const amount = (session.amount_total || Number(p.total) * 100) / 100;
   await calendar.patch(id, {
     summary: `${name} Kids party - PAID IN FULL`,
@@ -636,18 +673,19 @@ async function checkParties(now = Date.now()) {
       if (p.bal === 'due' && !p.rem && now >= reminderMs(p.date, start) && now < deadlineMs(p.date, start) && p.email) {
         await sendEmail({ to: [p.email], subject: `Please pay your party hire by ${fmtDeadline(p.date, start)}`,
           intro: `Hi${p.fn ? ' ' + p.fn : ''}, your party at The Silverwing Bar is coming up. Please pay the £${p.total} hire online by ${fmtDeadline(p.date, start)}. If it is not paid by then, the party is cancelled and the £${RULES.deposit} deposit is kept.`,
-          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay here', payLink(e.id)]], replyTo: ENQUIRY_TO });
+          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay securely with Stripe', p.plu || payLink(e.id)]], replyTo: ENQUIRY_TO });
         const late = now >= deadlineMs(p.date, start) - 24 * 3600000; // already inside the final day: this counts as the final reminder too
         await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', ...(late ? { rem2: '1' } : {}) } } }); p.rem = '1'; if (late) p.rem2 = '1';
       }
       if (p.bal === 'due' && !p.rem2 && now >= deadlineMs(p.date, start) - 24 * 3600000 && now < deadlineMs(p.date, start) && p.email) {
         await sendEmail({ to: [p.email], subject: `Final reminder: party hire due by ${fmtDeadline(p.date, start)}`,
           intro: `Hi${p.fn ? ' ' + p.fn : ''}, this is a final reminder that the £${p.total} hire for your party at The Silverwing Bar has not been paid yet. It must be paid by ${fmtDeadline(p.date, start)}, or the party is cancelled and the £${RULES.deposit} deposit is kept.`,
-          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay here', payLink(e.id)]], replyTo: ENQUIRY_TO });
+          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay securely with Stripe', p.plu || payLink(e.id)]], replyTo: ENQUIRY_TO });
         await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', rem2: '1' } } }); p.rem = '1'; p.rem2 = '1';
       }
       if (p.bal === 'due' && !p.flag && now >= deadlineMs(p.date, start)) {
         await calendar.patch(e.id, { summary: `${name} Kids party - HIRE NOT PAID`, extendedProperties: { private: { ...p, flag: '1' } } }); p.flag = '1';
+        await closeBalanceLink(p.plk); // the Stripe link stops working after the deadline
         await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Hire NOT paid: ${name} kids party - ${fmtDate(p.date)}`,
           intro: `The £${p.total} hire for this kids party was not paid by the deadline (${fmtDeadline(p.date, start)}). Under the booking terms the party is cancelled and the £${RULES.deposit} deposit is kept. Please contact the customer, and delete the party from the calendar if it is cancelled.`,
           rows: [['Name', `${p.fn} ${p.ln}`], ['Email', p.email], ['Party', when]], replyTo: p.email || undefined });
@@ -690,6 +728,19 @@ if (MOCK) {
   app.get('/mock/events', (req, res) => res.json([...calendar.store.values()]));
   app.get('/mock/emails', (req, res) => res.json(mockEmails));
   app.post('/mock/tick', express.json(), async (req, res) => { mockNow = new Date(req.body.now).getTime(); await checkParties(mockNow); res.json({ ok: true }); });
+  app.get('/mock-link', (req, res) => {
+    const l = mockLinks.get(String(req.query.id));
+    if (!l || !l.active || l.used) return res.status(410).send('<h1>This link is no longer active</h1>');
+    res.type('html').send(`<!DOCTYPE html><title>Stripe payment link (test)</title><body style="font:16px system-ui;max-width:480px;margin:40px auto"><h1>Test Stripe payment link</h1><p><b>£${l.total} hire</b></p><form method=post action="/mock-link/pay?id=${l.id}"><button id=pay>Pay £${l.total}</button></form></body>`);
+  });
+  app.post('/mock-link/pay', async (req, res) => {
+    const l = mockLinks.get(String(req.query.id));
+    if (!l || !l.active || l.used) return res.status(410).send('Link no longer active');
+    l.used = true;
+    await handlePaymentEvent('checkout.session.completed', { id: 'cs_link_' + l.id, payment_status: 'paid', payment_intent: 'pi_link_' + l.id, amount_total: l.total * 100, metadata: l.meta });
+    res.redirect(payLink(l.meta.eventId) + '&paid=1');
+  });
+  app.get('/mock/links', (req, res) => res.json([...mockLinks.values()]));
   app.get('/mock/paylink', (req, res) => res.json({ url: payLink(String(req.query.id)) }));
   app.post('/mock/other', express.json(), (req, res) => res.json({ id: calendar.addOther(req.body.start, req.body.end, !!req.body.allDay, req.body.summary) }));
 }
@@ -704,7 +755,7 @@ app.get('/api/booking', async (req, res) => {
     if (!s || s.payment_status !== 'paid') return res.status(404).json({ error: 'Booking not found' });
     const m = s.metadata, start = Number(m.start), hours = Number(m.hours);
     const ev = m.eventId ? await calendar.get(m.eventId).catch(() => null) : null;
-    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, child: m.child, guests: m.guests, deposit: RULES.deposit, total: Number(m.total), full: m.full === '1', deadline: fmtDeadline(m.date, start), refundAfterHours: RULES.refundAfterHours, payLink: ev ? payLink(m.eventId) : null, email: s.customer_email || s.customer_details?.email });
+    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, child: m.child, guests: m.guests, deposit: RULES.deposit, total: Number(m.total), full: m.full === '1', deadline: fmtDeadline(m.date, start), refundAfterHours: RULES.refundAfterHours, payLink: ev ? (ev.props?.plu || payLink(m.eventId)) : null, email: s.customer_email || s.customer_details?.email });
   } catch (e) { res.status(404).json({ error: 'Booking not found' }); }
 });
 

@@ -106,17 +106,19 @@ check((await emails()).some(m => m.subject.startsWith('Function suite enquiry: J
 // 10. Payments: customer confirmation, paying the hire, reminders, deadline and deposit refund reminder
 const smith = (await events()).find(e => e.summary === 'Smith Kids party - DEPOSIT PAID');
 const cust = (await emails()).find(m => m.subject.startsWith('Your kids party is booked') && m.to.includes('sarah@example.com'));
-check(cust && /Hire to pay: £80/.test(cust.text) && /pay-balance\.html\?b=/.test(cust.text) && /refunded 24 hours after/.test(cust.text) && /cancelled and the deposit is kept/.test(cust.text), 'Customer emailed: £80 hire for 2 hours, pay link, deadline and deposit terms');
+check(cust && /Hire to pay: £80/.test(cust.text) && /mock-link\?id=plink_/.test(cust.text) && /refunded 24 hours after/.test(cust.text) && /cancelled and the deposit is kept/.test(cust.text), 'Customer emailed: £80 hire for 2 hours, Stripe payment link, deadline and deposit terms');
+const stripeLink = cust.text.match(/http\S*mock-link\?id=\S+/)[0];
 const link = (await get('/mock/paylink?id=' + smith.id)).url;
 await pg.goto(link); await pg.waitForSelector('#pay:visible');
 check((await pg.textContent('#sum')).includes('£80') && (await pg.textContent('#msg')).includes('48') === false && (await pg.textContent('#msg')).includes('must be paid by'), 'Pay page shows £80 and the deadline');
 r = await fetch(B + '/api/balance?b=' + smith.id + '&t=00000000000000000000000000000000');
 check(r.status === 404, 'Pay page refuses a wrong link');
-await pg.click('#pay'); await pg.waitForURL(/mock-checkout/);
-check((await pg.textContent('body')).includes('£80 hire'), 'Stripe page charges the £80 hire');
+await pg.goto(stripeLink);
+check((await pg.textContent('body')).includes('£80 hire'), 'Stripe payment link charges the £80 hire');
 await pg.click('#pay'); await pg.waitForURL(/pay-balance/); await pg.waitForFunction(() => document.querySelector('#h').textContent.includes('Thank you'));
 check((await events()).some(e => e.id === smith.id && e.summary === 'Smith Kids party - PAID IN FULL'), 'After paying the hire the calendar shows "Smith Kids party - PAID IN FULL"');
 check((await emails()).some(m => m.subject.startsWith('Kids party hire paid: Smith')) && (await emails()).some(m => m.subject.startsWith('Party hire paid') && m.to.includes('sarah@example.com')), 'Hire paid: bar and customer both emailed');
+check((await fetch(stripeLink)).status === 410, 'Stripe link stops working once paid');
 
 // Pay in full from the start
 await openBooking();
@@ -146,7 +148,7 @@ check((await emails()).some(m => m.subject.startsWith('Deposit refund due: Smith
 await tick(new Date(partyStart - 10 * 86400000).toISOString());
 check(!(await zoeMails()).some(m => /Please pay/.test(m.subject)), 'No reminder before the party week');
 await tick(new Date(partyStart - 90 * 3600000).toISOString());
-check((await zoeMails()).some(m => /^Please pay your party hire/.test(m.subject) && /£120/.test(m.text) && /pay-balance/.test(m.text)), 'Reminder email with payment link sent in the party week');
+check((await zoeMails()).some(m => /^Please pay your party hire/.test(m.subject) && /£120/.test(m.text) && /mock-link\?id=/.test(m.text)), 'Reminder email with payment link sent in the party week');
 await tick(new Date(partyStart - 90 * 3600000).toISOString());
 check((await zoeMails()).filter(m => /^Please pay/.test(m.subject)).length === 1, 'Reminder is only sent once');
 await tick(new Date(partyStart - 50 * 3600000).toISOString());
@@ -157,6 +159,7 @@ const zoe = (await events()).find(e => e.summary.startsWith('Grant'));
 const zl = (await get('/mock/paylink?id=' + zoe.id)).url;
 r = await post('/api/balance/pay', { b: zoe.id, t: new URL(zl).searchParams.get('t') });
 check(r.status === 409, 'Hire can no longer be paid after the deadline');
+check((await get('/mock/links')).find(l => l.meta.eventId === zoe.id)?.active === false, 'Stripe link is switched off at the deadline');
 
 // 9. Phone layout
 await pg.setViewportSize({ width: 390, height: 900 }); await openBooking();
