@@ -51,4 +51,7 @@ If any of the main settings are missing, the site still works and the booking bo
 - Types: birthday, wedding, funeral, Christmas, work party, other. Any time the bar is open (Mon-Sat from 9am, Sun from 11am), finishing by closing (11pm, midnight on Saturdays). Bookable from today up to a year ahead.
 - £200 returnable deposit by Stripe link (ADULT_DEPOSIT), refunded 24 hours after if no damage. Funerals: no deposit, straight into the calendar.
 - Minimum spend £500 at the bar (ADULT_MIN_SPEND), or none if we cater the buffet.
+- Buffet: cold finger £8.50pp, hot finger £9.50pp; funerals basic £7pp + £1.50pp for soup and crusty bread; or "something else" (we quote).
+- DJ £200 optional (any adult booking, funerals included). Door staff £160 compulsory for adult parties, not funerals.
+- Buffet, DJ and door staff are paid online by Stripe link after the deposit (funerals: straight away), 48 hours before the party (or within a day if booked late). Reminders in the party week and the day before the deadline; if unpaid, the calendar shows NOT PAID and the bar is emailed.
 - Same day: an adult party can follow a kids party (2 hour gap), but no kids party can be booked after an adult party starts. Two adult parties need the 2 hour gap between them.

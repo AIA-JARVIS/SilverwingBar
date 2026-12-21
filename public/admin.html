@@ -94,7 +94,7 @@ textarea{min-height:70px}
 <main id="listView">
   <div class="stats">
     <div class="stat"><b id="sUp">–</b><span>Upcoming parties</span></div>
-    <div class="stat"><b id="sDue">–</b><span>Hire still to pay</span></div>
+    <div class="stat"><b id="sDue">–</b><span>Still to pay</span></div>
     <div class="stat"><b id="sAct">–</b><span>Need action</span></div>
   </div>
   <div class="filters" id="filters">
@@ -133,12 +133,13 @@ textarea{min-height:70px}
         <div><label for="n-age">Age they're turning</label><select id="n-age"><option value="">Choose</option></select></div>
       </div>
       <div class="grid2">
-        <div><label for="n-guests">Guests</label><input id="n-guests" type="number" inputmode="numeric" min="1" max="120"></div>
+        <div><label for="n-guests">Guests (adults and children)</label><input id="n-guests" type="number" inputmode="numeric" min="1" max="120"></div>
         <div><label for="n-by">Taken by</label><input id="n-by" autocomplete="off" placeholder="Your name"></div>
       </div>
       <label for="n-notes">Notes</label><textarea id="n-notes" maxlength="450"></textarea>
       <div class="sumbox" id="nSum"></div>
-      <p class="alert info">Check with the caller: kids parties up to the 12th birthday only, function suite bar closed (drinks from the main bar in plastic cups), hire paid 48 hours before or the party is cancelled and deposit kept, deposit refunded 24 hours after if no damage.</p>
+      <p class="alert info">Read these to the caller: kids parties are up to the 12th birthday only. If it turns out not to be a kids party, we will not open the venue, or they will be asked to leave, and they lose the deposit. The function suite bar is not open for children's parties: drinks can be bought in the main bar and brought through in plastic cups. The hire must be paid at least 48 hours before the party or it is cancelled and the deposit kept. The deposit is refunded 24 hours after the party if there is no damage and the party did not have to be stopped.</p>
+      <label style="display:flex;gap:10px;align-items:flex-start;font-weight:600"><input type="checkbox" id="n-confirm" style="width:24px;height:24px;flex:none;margin-top:2px"> I've read the terms to the caller and they confirm this is a kids party for a child turning 12 or under, and they agree to the terms.</label>
       <div class="actions">
         <button class="btn" type="submit" id="nDep" style="flex:1 1 200px">Send £50 deposit link</button>
         <button class="btn sec" type="submit" id="nFull" style="flex:1 1 200px">Send full payment link</button>
@@ -153,8 +154,6 @@ textarea{min-height:70px}
       <div><label for="a-type">Type of event</label><select id="a-type"><option value="">Choose</option><option value="birthday">Birthday party</option><option value="wedding">Wedding</option><option value="funeral">Funeral</option><option value="christmas">Christmas party</option><option value="work">Work party</option><option value="other">Other</option></select></div>
       <div id="aOtherBox" hidden><label for="a-other">What is it?</label><input id="a-other" maxlength="40" placeholder="e.g. Engagement party"></div>
     </div>
-    <label for="a-cat">Buffet</label>
-    <select id="a-cat"><option value="0">Not catering (£500 min spend)</option><option value="1">We're catering (no min spend)</option></select>
     <label for="a-date">Date</label>
     <input type="date" id="a-date">
     <p class="small" id="aDateMsg"></p>
@@ -167,12 +166,20 @@ textarea{min-height:70px}
         <div><label for="a-first">First name</label><input id="a-first" autocomplete="off"></div>
         <div><label for="a-last">Last name</label><input id="a-last" autocomplete="off"></div>
       </div>
-      <label for="a-email" id="aEmailLabel">Email (the deposit link is sent here)</label><input id="a-email" type="email" inputmode="email" autocomplete="off">
+      <label for="a-email" id="aEmailLabel">Email (payment links are sent here)</label><input id="a-email" type="email" inputmode="email" autocomplete="off">
       <label for="a-mobile">Mobile</label><input id="a-mobile" type="tel" inputmode="tel" autocomplete="off">
       <div class="grid2">
         <div><label for="a-guests">Guests</label><input id="a-guests" type="number" inputmode="numeric" min="1" max="120"></div>
         <div><label for="a-by">Taken by</label><input id="a-by" autocomplete="off" placeholder="Your name"></div>
       </div>
+      <h3 style="margin:18px 0 0;font-size:17px">Buffet</h3>
+      <select id="a-cater" style="margin-top:6px"></select>
+      <div id="aBnBox" hidden><label for="a-bn">Buffet for how many people?</label><input id="a-bn" type="number" inputmode="numeric" min="1" max="120"></div>
+      <label id="aSoupBox" hidden style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="a-soup" style="width:24px;height:24px;flex:none"> Add soup and crusty bread (+£1.50 per person)</label>
+      <div id="aQdBox" hidden><label for="a-qd">What would they like? We'll send a quote</label><textarea id="a-qd" maxlength="300" placeholder="e.g. hot buffet with a vegan option, sandwiches and cakes"></textarea></div>
+      <h3 style="margin:18px 0 0;font-size:17px">Extras</h3>
+      <label style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" id="a-dj" style="width:24px;height:24px;flex:none"> DJ (£200)</label>
+      <label id="aDoorBox" style="display:flex;gap:10px;align-items:center;font-weight:600"><input type="checkbox" checked disabled style="width:24px;height:24px;flex:none"> Door staff (£160) – required for adult parties</label>
       <label for="a-notes">Notes</label><textarea id="a-notes" maxlength="300"></textarea>
       <div class="sumbox" id="aSum"></div>
       <p class="alert info" id="aTerms"></p>
@@ -197,7 +204,8 @@ textarea{min-height:70px}
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-const fh=h=>h===12?'12pm':h>12?(h-12)+'pm':h+'am';
+const fh=h=>h===24?'midnight':h===12?'12pm':h>12?(h-12)+'pm':h+'am';
+const money=n=>'£'+(Number.isInteger(+n)?+n:(+n).toFixed(2));
 const longDate=s=>new Date(s+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
 const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json().catch(()=>({}));if(r.status===401&&path!=='/api/admin/login'){showLogin();throw new Error('Please log in')}if(!r.ok)throw new Error(j.error||'Something went wrong');return j};
 let data=null, filter='upcoming', cfg=null;
@@ -209,7 +217,7 @@ $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginEr
 $('logout').addEventListener('click',async()=>{await fetch('/api/admin/logout',{method:'POST'});showLogin()});
 
 // ---- Bookings list ----
-const STATUS={booked:['Booked','b-paid'],paid:['Paid in full','b-paid'],deposit:['Deposit paid','b-deposit'],unpaid:['Hire NOT paid','b-unpaid'],awaiting:['Awaiting payment','b-awaiting'],manual:['Added by hand','b-manual']};
+const STATUS={baldue:['Balance to pay','b-deposit'],booked:['Booked','b-paid'],paid:['Paid in full','b-paid'],deposit:['Deposit paid','b-deposit'],unpaid:['Hire NOT paid','b-unpaid'],awaiting:['Awaiting payment','b-awaiting'],manual:['Added by hand','b-manual']};
 const needsAction=b=>b.status==='unpaid'||(b.refundDue&&!b.refunded);
 async function load(){
   try{data=await api('/api/admin/bookings');render()}catch(x){$('list').innerHTML=`<p class="empty">${esc(x.message)}</p>`}
@@ -217,7 +225,7 @@ async function load(){
 function render(){
   const bs=data.bookings, up=bs.filter(b=>!b.past);
   $('sUp').textContent=up.filter(b=>b.status!=='awaiting').length;
-  $('sDue').textContent='£'+up.filter(b=>b.status==='deposit'||b.status==='unpaid').reduce((t,b)=>t+b.total,0);
+  $('sDue').textContent=money(up.filter(b=>b.status==='deposit'||b.status==='unpaid'||b.status==='baldue').reduce((t,b)=>t+b.total,0));
   $('sAct').textContent=bs.filter(b=>b.status==='unpaid'||b.refundDue).length;
   let list=filter==='upcoming'?up:filter==='past'?bs.filter(b=>b.past).reverse():filter==='awaiting'?bs.filter(b=>b.status==='awaiting'):bs.filter(needsAction);
   if(!list.length){$('list').innerHTML=`<p class="empty">Nothing here.</p>`;return}
@@ -227,19 +235,19 @@ function card(b){
   const [label,cls]=STATUS[b.status]||STATUS.manual;
   const tel=b.mobile?`<a href="tel:${esc(b.mobile.replace(/\s/g,''))}">📞 Call</a>`:'';
   const mail=b.email?`<a href="mailto:${esc(b.email)}">✉️ Email</a>`:'';
-  const money=b.kind==='adult'?`<div class="money"><span>${b.deposit?`Deposit: <b>£${b.deposit}</b>${b.status==='awaiting'?' to pay':b.refunded?' (refunded)':' paid'}`:'No deposit'}</span><span>${b.catering?'Buffet: <b>we\'re catering</b>':`Minimum spend: <b>£${b.minSpend}</b>`}</span></div>`:b.status==='manual'?'':`<div class="money"><span>Deposit: <b>£${b.deposit}</b>${b.refunded?' (refunded)':''}</span><span>Hire: <b>£${b.total}</b> ${b.status==='paid'?'paid':b.status==='awaiting'?'':'to pay'}</span>${b.status==='deposit'&&b.deadline?`<span>Due by <b>${esc(b.deadline)}</b></span>`:''}</div>`;
+  const moneyLine=b.kind==='adult'?`<div class="money"><span>${b.deposit?`Deposit: <b>£${b.deposit}</b>${b.status==='awaiting'?' to pay':b.refunded?' (refunded)':' paid'}`:'No deposit'}</span>${b.minSpend?`<span>Minimum spend: <b>£${b.minSpend}</b></span>`:''}${b.total?`<span>Balance: <b>${money(b.total)}</b> ${b.status==='paid'?'paid':b.status==='awaiting'?'':'to pay'}</span>`:''}${(b.status==='baldue')&&b.deadline?`<span>Due by <b>${esc(b.deadline)}</b></span>`:''}</div><div class="meta">${esc(b.cater)}${b.items?' · '+esc(b.items):''}</div>${b.quote?'<p class="alert info">They want a catering quote: contact them.</p>':''}`:b.status==='manual'?'':`<div class="money"><span>Deposit: <b>£${b.deposit}</b>${b.refunded?' (refunded)':''}</span><span>Hire: <b>£${b.total}</b> ${b.status==='paid'?'paid':b.status==='awaiting'?'':'to pay'}</span>${b.status==='deposit'&&b.deadline?`<span>Due by <b>${esc(b.deadline)}</b></span>`:''}</div>`;
   let alerts='';
-  if(b.status==='unpaid')alerts+=`<p class="alert">Hire not paid by the deadline. Under the terms the party is cancelled and the deposit kept. Call the customer, then cancel it below or mark it paid.</p>`;
+  if(b.status==='unpaid')alerts+=`<p class="alert">${b.kind==='adult'?'Balance':'Hire'} not paid by the deadline. Under the terms the party is cancelled and the deposit kept. Call the customer, then cancel it below or mark it paid.</p>`;
   if(b.refundDue&&!b.refunded)alerts+=`<p class="alert info">Deposit refund due: if there was no damage, refund £${b.deposit} in Stripe${b.kind!=='adult'&&b.full?' (change the amount to £'+b.deposit+', this payment included the hire)':''}${b.payRef?` · ref ${esc(b.payRef)}`:''}, then tick it off here.</p>`;
   if(b.status==='awaiting'&&b.holdUntil)alerts+=`<p class="alert info">Waiting for the customer to pay. Time held until ${new Date(b.holdUntil).toLocaleString('en-GB',{weekday:'short',hour:'numeric',minute:'2-digit'})}.</p>`;
   const act=[];
-  if(b.status==='deposit'||b.status==='unpaid')act.push(`<button class="btn" data-a="hirePaidAtBar" data-id="${esc(b.id)}">Hire paid at the bar</button>`);
-  if(b.status==='deposit'&&!b.past)act.push(`<button class="btn sec" data-a="resendLink" data-id="${esc(b.id)}">Resend pay link</button>`);
+  if(b.status==='deposit'||b.status==='unpaid'||b.status==='baldue')act.push(`<button class="btn" data-a="hirePaidAtBar" data-id="${esc(b.id)}">${b.kind==='adult'?'Balance':'Hire'} paid at the bar</button>`);
+  if((b.status==='deposit'||b.status==='baldue')&&!b.past)act.push(`<button class="btn sec" data-a="resendLink" data-id="${esc(b.id)}">Resend pay link</button>`);
   if(b.refundDue&&!b.refunded)act.push(`<button class="btn sec" data-a="depositRefunded" data-id="${esc(b.id)}">Deposit refunded ✓</button>`);
   if(!b.past&&b.status!=='manual')act.push(`<button class="btn danger" data-a="cancel" data-id="${esc(b.id)}">Cancel booking</button>`);
   return `<div class="card bk"><div class="row"><div><div class="when">${esc(longDate(b.date))} · ${esc(b.time)}</div><h3>${esc(b.name||b.title)}${b.kind==='adult'?`<span class="kindtag">${esc(b.label)}</span>`:''}</h3></div><span class="badge ${cls}">${label}</span></div>
   <div class="meta">${b.kind==='adult'?'Adult party · ':''}${b.child?esc(b.child)+(b.age?` (turning ${esc(b.age)})`:'')+' · ':''}${b.guests?esc(b.guests)+' guests · ':''}${b.src==='phone'?'Phone booking':b.src==='website'?'Website booking':'In calendar'}</div>
-  ${b.notes?`<div class="meta">📝 ${esc(b.notes)}</div>`:''}${money}${alerts}
+  ${b.notes?`<div class="meta">📝 ${esc(b.notes)}</div>`:''}${moneyLine}${alerts}
   <div class="contact">${tel}${mail}${b.mobile?`<span class="small" style="align-self:center">${esc(b.mobile)}</span>`:''}</div>
   ${act.length?`<div class="actions">${act.join('')}</div>`:''}</div>`;
 }
@@ -248,7 +256,7 @@ $('refresh').addEventListener('click',load);
 $('list').addEventListener('click',async e=>{
   const b=e.target.closest('[data-a]');if(!b)return;
   const a=b.dataset.a, bk=data.bookings.find(x=>x.id===b.dataset.id);
-  const q={hirePaidAtBar:`Mark the £${bk.total} hire as paid at the bar for ${bk.name}?`,resendLink:`Email the payment link to ${bk.email} again?`,depositRefunded:`Have you refunded the £${bk.deposit} deposit in Stripe for ${bk.name}?`,cancel:`Cancel ${bk.name}'s ${bk.kind==='adult'?bk.label.toLowerCase():'party'} on ${longDate(bk.date)}? It will be removed from the calendar. Any refund must be done in Stripe.`}[a];
+  const q={hirePaidAtBar:`Mark the ${money(bk.total)} ${bk.kind==='adult'?'balance':'hire'} as paid at the bar for ${bk.name}?`,resendLink:`Email the payment link to ${bk.email} again?`,depositRefunded:`Have you refunded the £${bk.deposit} deposit in Stripe for ${bk.name}?`,cancel:`Cancel ${bk.name}'s ${bk.kind==='adult'?bk.label.toLowerCase():'party'} on ${longDate(bk.date)}? It will be removed from the calendar. Any refund must be done in Stripe.`}[a];
   if(!confirm(q))return;
   b.disabled=true;
   try{await api('/api/admin/action',{id:bk.id,action:a});if(a==='resendLink')alert('Payment link sent to '+bk.email);await load()}catch(x){alert(x.message);b.disabled=false}
@@ -291,9 +299,10 @@ $('nForm').addEventListener('submit',async e=>{e.preventDefault();
   const v=id=>$(id).value.trim(), err=$('nErr');err.hidden=true;
   const full=e.submitter&&e.submitter.id==='nFull';
   if(!v('n-first')||!v('n-last')||!v('n-email')||!v('n-mobile')||!v('n-age')||!v('n-guests')){err.textContent='Please fill in first and last name, email, mobile, age and guests.';err.hidden=false;return}
+  if(!$('n-confirm').checked){err.textContent='Tick the box once you have read the terms to the caller.';err.hidden=false;return}
   $('nDep').disabled=$('nFull').disabled=true;
   try{
-    const j=await api('/api/admin/book',{date:N.date,start:N.start,hours:N.hours,firstName:v('n-first'),lastName:v('n-last'),email:v('n-email'),mobile:v('n-mobile'),child:v('n-child'),age:+v('n-age'),guests:+v('n-guests'),notes:v('n-notes'),takenBy:v('n-by'),payFull:full});
+    const j=await api('/api/admin/book',{date:N.date,start:N.start,hours:N.hours,firstName:v('n-first'),lastName:v('n-last'),email:v('n-email'),mobile:v('n-mobile'),child:v('n-child'),age:+v('n-age'),guests:+v('n-guests'),notes:v('n-notes'),takenBy:v('n-by'),payFull:full,confirm:true});
     N.url=j.url;$('nDone').querySelector('h2').textContent='Payment link sent';$('shareBox').hidden=false;
     const msg=`Hi ${v('n-first')}, here is the secure link to pay £${j.amount} for your party at The Silverwing Bar on ${longDate(N.date)}: ${j.url}`;
     $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} payment link has been emailed to <b>${esc(v('n-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 23 hours. The party goes in the calendar as soon as they pay.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
@@ -305,7 +314,7 @@ $('nForm').addEventListener('submit',async e=>{e.preventDefault();
   finally{$('nDep').disabled=$('nFull').disabled=false}
 });
 $('copyLink').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(N.url);$('copyLink').textContent='Copied ✓'}catch(e){prompt('Copy this link',N.url)}});
-$('nAgain').addEventListener('click',()=>{$('nDone').hidden=true;const adult=$('modeSeg').querySelector('[aria-pressed=true]').dataset.m==='adult';$('kidsCard').hidden=adult;$('adultCard').hidden=!adult;$('aForm').reset();$('a-date').value='';$('aTimeBox').hidden=true;$('aDateMsg').textContent='';A.start=A.end=null;$('nForm').reset();$('nDate').value='';N.date=N.start=N.hours=null;N.cache={};$('copyLink').textContent='Copy link';window.scrollTo(0,0)});
+$('nAgain').addEventListener('click',()=>{$('nDone').hidden=true;const adult=$('modeSeg').querySelector('[aria-pressed=true]').dataset.m==='adult';$('kidsCard').hidden=adult;$('adultCard').hidden=!adult;$('aForm').reset();aRefresh();$('a-date').value='';$('aTimeBox').hidden=true;$('aDateMsg').textContent='';A.start=A.end=null;$('nForm').reset();$('nDate').value='';N.date=N.start=N.hours=null;N.cache={};$('copyLink').textContent='Copy link';window.scrollTo(0,0)});
 
 // ---- Adult party ----
 const A={start:null,end:null,starts:null,info:null};
@@ -313,18 +322,43 @@ $('modeSeg').addEventListener('click',e=>{const b=e.target.closest('[data-m]');i
   const adult=b.dataset.m==='adult';$('kidsCard').hidden=adult;$('adultCard').hidden=!adult;$('nDone').hidden=true;
   if(adult&&!$('a-date').min){const t=new Date();const f=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);$('a-date').min=f(t);const mx=new Date();mx.setFullYear(mx.getFullYear()+1);$('a-date').max=f(mx)}});
 const aFuneral=()=>$('a-type').value==='funeral';
+const PR={cold:8.5,hot:9.5,basic:7,soup:1.5,dj:200,door:160};
+function aCaterOptions(){
+  const cur=$('a-cater').value;
+  const opts=aFuneral()?[['none','Not catering (£500 min spend)'],['basic','Basic buffet (£7 per person)'],['quote','Something else (we will quote)']]:[['none','Not catering (£500 min spend)'],['cold','Cold finger buffet (£8.50 per person)'],['hot','Hot finger buffet (£9.50 per person)'],['quote','Something else (we will quote)']];
+  $('a-cater').innerHTML=opts.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+  if(opts.some(o=>o[0]===cur))$('a-cater').value=cur;
+}
+function aPrice(){
+  const c=$('a-cater').value, bn=+$('a-bn').value||0, items=[];
+  if(c==='cold'||c==='hot'||c==='basic'){const per=PR[c]+(c==='basic'&&$('a-soup').checked?PR.soup:0);items.push([`${$('a-cater').selectedOptions[0].text.replace(/ \(.*/,'')}${c==='basic'&&$('a-soup').checked?' + soup and bread':''} for ${bn} (${money(per)} pp)`,Math.round(per*bn*100)/100])}
+  if($('a-dj').checked)items.push(['DJ',PR.dj]);
+  if(!aFuneral())items.push(['Door staff',PR.door]);
+  return {items,total:Math.round(items.reduce((t,i)=>t+i[1],0)*100)/100};
+}
 function aRefresh(){
   $('aOtherBox').hidden=$('a-type').value!=='other';
-  $('aEmailLabel').textContent=aFuneral()?'Email (optional, for the confirmation)':'Email (the deposit link is sent here)';
-  $('aBook').textContent=aFuneral()?'Book funeral (no deposit)':`Send £${A.info?A.info.deposit:200} deposit link`;
+  aCaterOptions();
+  const c=$('a-cater').value;
+  $('aBnBox').hidden=!(c==='cold'||c==='hot'||c==='basic');$('aSoupBox').hidden=c!=='basic';$('aQdBox').hidden=c!=='quote';
+  $('aDoorBox').hidden=aFuneral();
+  if(!$('a-bn').value&&$('a-guests').value)$('a-bn').value=$('a-guests').value;
+  const pr=aPrice(), dep=A.info?A.info.deposit:200;
+  $('aBook').textContent=aFuneral()?'Book funeral (no deposit)':`Send £${dep} deposit link`;
   if(A.start!=null&&A.end!=null){
-    const label=$('a-type').value==='other'?($('a-other').value.trim()||'Party'):($('a-type').selectedOptions[0]?.text||'Adult party');
-    const cat=$('a-cat').value==='1', ms=A.info?A.info.minSpend:500, dep=A.info?A.info.deposit:200;
-    $('aSum').innerHTML=`<b>${esc(label)}</b><br><b>${esc(longDate($('a-date').value))}</b>, ${fh(A.start)} to ${A.end===24?'midnight':fh(A.end)}<br>${cat?'Buffet catered by us · no minimum spend':`Minimum spend <b>£${ms}</b> at the bar`}<br>${aFuneral()?'No deposit':`Returnable deposit <b>£${dep}</b>`}`;
-    $('aTerms').textContent=aFuneral()?'Funerals go straight into the calendar. The customer is emailed a confirmation if you enter their email.':`The customer is emailed a Stripe link to pay the £${dep} deposit. The time is held for 23 hours and the booking goes in the calendar once they pay. The deposit is refunded 24 hours after the party if there is no damage and the party did not have to be stopped.`;
+    const label=$('a-type').value==='other'?($('a-other').value.trim()||'Party'):($('a-type').selectedOptions[0]?.value?$('a-type').selectedOptions[0].text:'Adult party');
+    $('aSum').innerHTML=`<b>${esc(label)}</b><br><b>${esc(longDate($('a-date').value))}</b>, ${fh(A.start)} to ${A.end===24?'midnight':fh(A.end)}<br>`+
+      (c==='none'?`Minimum spend <b>£${A.info?A.info.minSpend:500}</b> at the bar<br>`:c==='quote'?'Catering: we will send a quote<br>':'')+
+      pr.items.map(([k,v])=>`${esc(k)}: <b>${money(v)}</b>`).join('<br>')+(pr.items.length?'<br>':'')+
+      `To pay before the party: <b>${money(pr.total)}</b><br>${aFuneral()?'No deposit':`Returnable deposit now: <b>£${dep}</b>`}`;
+    $('aTerms').textContent=(aFuneral()?'Funerals go straight into the calendar with no deposit.':`The customer is emailed a Stripe link to pay the £${dep} deposit. The time is held for 23 hours and the booking goes in the calendar once they pay.`)+
+      (pr.total?` They are then emailed a Stripe link to pay the ${money(pr.total)} balance, which must be paid 48 hours before the party or the booking is cancelled${aFuneral()?'':' and the deposit kept'}.`:'')+
+      (aFuneral()?'':' The deposit is refunded 24 hours after the party if there is no damage and the party did not have to be stopped.');
   }
 }
-['a-type','a-cat','a-other'].forEach(id=>$(id).addEventListener('input',aRefresh));
+['a-type','a-cater','a-other','a-bn','a-soup','a-dj','a-guests'].forEach(id=>$(id).addEventListener('input',aRefresh));
+aCaterOptions();
+
 $('a-date').addEventListener('change',async()=>{
   const d=$('a-date').value;A.start=A.end=null;$('aForm').hidden=true;$('aTimeBox').hidden=true;if(!d)return;
   $('aDateMsg').textContent='Checking the calendar…';
@@ -344,19 +378,23 @@ $('aEnds').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(
 $('aForm').addEventListener('submit',async e=>{e.preventDefault();
   const v=id=>$(id).value.trim(), err=$('aErr');err.hidden=true;
   if(!v('a-type')){err.textContent='Choose the type of event.';err.hidden=false;return}
-  if(!v('a-first')||!v('a-last')||!v('a-mobile')||!v('a-guests')||(!aFuneral()&&!v('a-email'))){err.textContent=`Please fill in first and last name, mobile, guests${aFuneral()?'':' and email'}.`;err.hidden=false;return}
+  const needEmail=!aFuneral()||aPrice().total>0;
+  if(!v('a-first')||!v('a-last')||!v('a-mobile')||!v('a-guests')||(needEmail&&!v('a-email'))){err.textContent=`Please fill in first and last name, mobile, guests${needEmail?' and email':''}.`;err.hidden=false;return}
+  const c=v('a-cater');
+  if((c==='cold'||c==='hot'||c==='basic')&&!(+v('a-bn')>0)){err.textContent='Enter how many people the buffet is for.';err.hidden=false;return}
+  if(c==='quote'&&!v('a-qd')){err.textContent='Describe the catering they would like so we can quote.';err.hidden=false;return}
   if(aFuneral()&&!confirm(`Book this funeral on ${longDate(v('a-date'))}? It goes straight into the calendar.`))return;
   $('aBook').disabled=true;
   try{
-    const j=await api('/api/admin/book-adult',{type:v('a-type'),otherType:v('a-other'),catering:v('a-cat')==='1',date:v('a-date'),start:A.start,end:A.end,firstName:v('a-first'),lastName:v('a-last'),email:v('a-email'),mobile:v('a-mobile'),guests:+v('a-guests'),notes:v('a-notes'),takenBy:v('a-by')});
+    const j=await api('/api/admin/book-adult',{type:v('a-type'),otherType:v('a-other'),cater:v('a-cater'),buffetFor:+v('a-bn')||0,soup:$('a-soup').checked,dj:$('a-dj').checked,quoteDetails:v('a-qd'),date:v('a-date'),start:A.start,end:A.end,firstName:v('a-first'),lastName:v('a-last'),email:v('a-email'),mobile:v('a-mobile'),guests:+v('a-guests'),notes:v('a-notes'),takenBy:v('a-by')});
     if(j.booked){
       $('nDone').querySelector('h2').textContent='Booked';
-      $('nDoneMsg').innerHTML=`Added to the calendar.${j.emailed?` A confirmation has been emailed to <b>${esc(v('a-email'))}</b>.`:' No email was sent.'}`;
+      $('nDoneMsg').innerHTML=`Added to the calendar.${j.emailed?` A confirmation has been emailed to <b>${esc(v('a-email'))}</b>${j.balance?`, with a Stripe link to pay the ${money(j.balance)} balance`:''}.`:' No email was sent.'}`;
       $('shareBox').hidden=true;
     }else{
       N.url=j.url;$('nDone').querySelector('h2').textContent='Deposit link sent';$('shareBox').hidden=false;
       const msg=`Hi ${v('a-first')}, here is the secure link to pay the £${j.amount} deposit for your booking at The Silverwing Bar on ${longDate(v('a-date'))}: ${j.url}`;
-      $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} deposit link has been emailed to <b>${esc(v('a-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 23 hours. The booking goes in the calendar as soon as they pay.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
+      $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} deposit link has been emailed to <b>${esc(v('a-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 23 hours. The booking goes in the calendar as soon as they pay${j.balance?`, and they are then emailed a link to pay the ${money(j.balance)} balance`:''}.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
       $('smsLink').href=`sms:${v('a-mobile').replace(/\s/g,'')}${/iPhone|iPad/.test(navigator.userAgent)?'&':'?'}body=${encodeURIComponent(msg)}`;
       $('waLink').href=`https://wa.me/${v('a-mobile').replace(/[^\d+]/g,'').replace(/^\+/,'').replace(/^0/,'44')}?text=${encodeURIComponent(msg)}`;
     }

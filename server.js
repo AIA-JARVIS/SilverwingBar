@@ -578,19 +578,19 @@ const LINK_KEY = crypto.createHash('sha256').update('silverwing-balance:' + (env
 const linkToken = id => crypto.createHmac('sha256', LINK_KEY).update(String(id)).digest('hex').slice(0, 32);
 const payLink = id => `${SITE_URL}/pay-balance.html?b=${encodeURIComponent(id)}&t=${linkToken(id)}`;
 const mockLinks = new Map();
-async function makeBalanceLink(eventId, total, date, start, hours, email) {
+async function makeBalanceLink(eventId, total, date, start, hours, email, name = 'Kids party hire', extra = '') {
   const meta = { kind: 'balance', eventId, date, total: String(total) };
-  const desc = `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`;
+  const desc = `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}${extra ? '. ' + extra : ` (${hours} hours)`}`;
   if (MOCK) {
     const id = 'plink_' + crypto.randomUUID().slice(0, 8);
     mockLinks.set(id, { id, active: true, used: false, meta, total });
     return { id, url: `${SITE_URL}/mock-link?id=${id}` };
   }
-  const price = await stripe.prices.create({ currency: 'gbp', unit_amount: Math.round(total * 100), product_data: { name: `Kids party hire - ${desc}` } });
+  const price = await stripe.prices.create({ currency: 'gbp', unit_amount: Math.round(total * 100), product_data: { name: `${name} - ${desc}`.slice(0, 250) } });
   const link = await stripe.paymentLinks.create({
     line_items: [{ price: price.id, quantity: 1 }],
     metadata: meta,
-    payment_intent_data: { metadata: meta, description: `Kids party hire ${date}` },
+    payment_intent_data: { metadata: meta, description: `${name} ${date}` },
     restrictions: { completed_sessions: { limit: 1 } },
     after_completion: { type: 'redirect', redirect: { url: payLink(eventId) + '&paid=1' } },
   });
@@ -604,8 +604,9 @@ async function closeBalanceLink(id) {
 const tokenOk = (id, t) => typeof t === 'string' && t.length === 32 && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(linkToken(id)));
 const partyStartMs = (date, start) => new Date(iso(date, start)).getTime();
 const deadlineMs = (date, start) => partyStartMs(date, start) - RULES.balanceDeadlineHours * 3600000;
-function fmtDeadline(date, start) {
-  const d = new Date(deadlineMs(date, Number(start)));
+function fmtDeadline(date, start) { return fmtMs(deadlineMs(date, Number(start))); }
+function fmtMs(ms) {
+  const d = new Date(ms);
   const day = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
   const t = d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: TZ }).replace(':00', '').replace(' ', '');
   return `${day} at ${t}`;
@@ -617,15 +618,24 @@ function reminderMs(date, start) {
 }
 async function partyFor(id) {
   const e = await calendar.get(id);
-  if (!e || e.props?.type !== 'kidsparty' || e.props?.state !== 'paid') return null;
+  if (!e || !['kidsparty', 'adultparty'].includes(e.props?.type) || e.props?.state !== 'paid') return null;
   return e;
 }
+// Works for kids parties (hire) and adult parties (buffet, DJ, door staff)
+const isAdultP = p => p.type === 'adultparty';
+const pEndH = p => (isAdultP(p) ? Number(p.end) : Number(p.start) + Number(p.hours));
+const pDeadline = p => (p.dl ? Number(p.dl) : deadlineMs(p.date, Number(p.start)));
+const pWhat = p => (isAdultP(p) ? 'balance for your booking' : 'party hire');
+const pDep = p => (isAdultP(p) ? Number(p.dep) || 0 : RULES.deposit);
+const pTime = p => `${fmtHour(Number(p.start))} to ${fmtHour(pEndH(p))}`;
+const pReminder = p => { const wd = weekday(p.date), monday = addDays(p.date, -((wd + 6) % 7)); return Math.min(partyStartMs(monday, 9), pDeadline(p) - 2 * 86400000); };
+const pDepositLine = p => (pDep(p) ? `Your £${pDep(p)} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null);
 let mockNow = null; // test mode only: pretend time set by /mock/tick
 const nowMs = () => (MOCK && mockNow) || Date.now();
 function balanceInfo(e) {
-  const p = e.props, start = Number(p.start), hours = Number(p.hours);
-  const status = p.bal === 'paid' ? 'paid' : nowMs() >= deadlineMs(p.date, start) ? 'closed' : 'due';
-  return { status, date: fmtDate(p.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, total: Number(p.total), deposit: RULES.deposit, deadline: fmtDeadline(p.date, start), refundAfterHours: RULES.refundAfterHours };
+  const p = e.props, start = Number(p.start), hours = pEndH(p) - start;
+  const status = p.bal === 'paid' ? 'paid' : p.bal !== 'due' ? 'paid' : nowMs() >= pDeadline(p) ? 'closed' : 'due';
+  return { status, adult: isAdultP(p), what: isAdultP(p) ? (p.label || 'Booking') + ': ' + (p.items || 'extras') : 'Party hire', date: fmtDate(p.date), time: pTime(p), hours, total: Number(p.total), deposit: pDep(p), deadline: fmtMs(pDeadline(p)), refundAfterHours: RULES.refundAfterHours };
 }
 
 app.get('/api/balance', async (req, res) => {
@@ -658,9 +668,9 @@ app.post('/api/balance/pay', async (req, res) => {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       customer_email: p.email || undefined,
-      line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: Math.round(info.total * 100), product_data: { name: 'Kids party hire - The Silverwing Bar', description: `${info.date}, ${info.time} (${info.hours} hours)` } } }],
+      line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: Math.round(info.total * 100), product_data: { name: info.adult ? `${p.label} balance - The Silverwing Bar` : 'Kids party hire - The Silverwing Bar', description: `${info.date}, ${info.time}${info.adult ? '. ' + (p.items || '') : ` (${info.hours} hours)`}` } } }],
       metadata: meta,
-      payment_intent_data: { metadata: meta, description: `Kids party hire ${p.date}` },
+      payment_intent_data: { metadata: meta, description: `${info.adult ? p.label + ' balance' : 'Kids party hire'} ${p.date}` },
       success_url: back + '&paid=1',
       cancel_url: back,
     });
@@ -674,19 +684,20 @@ app.post('/api/balance/pay', async (req, res) => {
 async function balancePaid(id, session) {
   const e = await calendar.get(id);
   if (!e || e.props?.bal === 'paid') return;
-  const p = e.props, name = surname(p.ln), ref = session.payment_intent || session.id;
+  const p = e.props, name = surname(p.ln), ref = session.payment_intent || session.id, adult = isAdultP(p);
   await closeBalanceLink(p.plk);
   const amount = (session.amount_total || Number(p.total) * 100) / 100;
   await calendar.patch(id, {
-    summary: `${name} Kids party - PAID IN FULL`,
-    description: `${e.description || ''}\n\nHire PAID online: £${amount} (reference ${ref})`,
-    extendedProperties: { private: { ...p, bal: 'paid' } },
+    summary: adult ? adultTitle(adultFromProps(p), 'PAID IN FULL') : `${name} Kids party - PAID IN FULL`,
+    description: `${e.description || ''}\n\n${adult ? 'Balance' : 'Hire'} PAID online: £${amount} (reference ${ref})`,
+    extendedProperties: { private: { ...p, bal: 'paid', flag: '' } },
   });
   try {
-    await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Kids party hire paid: ${name} - ${fmtDate(p.date)}`, intro: 'The hire for this kids party has been paid online.',
-      rows: [['Name', `${p.fn} ${p.ln}`], ['Date', fmtDate(p.date)], ['Time', `${fmtHour(+p.start)} to ${fmtHour(+p.start + +p.hours)}`], ['Hire paid', `£${amount}`], ['Payment reference', ref]], replyTo: p.email || undefined });
-    if (p.email) await sendEmail({ to: [p.email], subject: `Party hire paid - ${fmtDate(p.date)}`, intro: `Thank you${p.fn ? ', ' + p.fn : ''}. Your party hire has been paid in full. We look forward to seeing you!`,
-      rows: [['Date', fmtDate(p.date)], ['Time', `${fmtHour(+p.start)} to ${fmtHour(+p.start + +p.hours)}`], ['Hire paid', `£${amount}`], ['Your deposit', `Your £${RULES.deposit} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`]], replyTo: ENQUIRY_TO });
+    await sendEmail({ to: BOOKING_NOTIFY_TO, subject: adult ? `${p.label} balance paid: ${name} - ${fmtDate(p.date)}` : `Kids party hire paid: ${name} - ${fmtDate(p.date)}`,
+      intro: adult ? `The £${amount} balance (${p.items}) for this booking has been paid online.` : 'The hire for this kids party has been paid online.',
+      rows: [['Name', `${p.fn} ${p.ln}`], ['Date', fmtDate(p.date)], ['Time', pTime(p)], [adult ? 'Balance paid' : 'Hire paid', `£${amount}`], ['Payment reference', ref]], replyTo: p.email || undefined });
+    if (p.email) await sendEmail({ to: [p.email], subject: `${adult ? 'Balance' : 'Party hire'} paid - ${fmtDate(p.date)}`, intro: `Thank you${p.fn ? ', ' + p.fn : ''}. Your ${pWhat(p)} has been paid in full. We look forward to seeing you!`,
+      rows: [['Date', fmtDate(p.date)], ['Time', pTime(p)], [adult ? 'Paid' : 'Hire paid', `£${amount}${adult ? ' (' + p.items + ')' : ''}`], ...(pDep(p) ? [['Your deposit', pDepositLine(p)]] : [])], replyTo: ENQUIRY_TO });
   } catch (err) { console.error('Balance email error', err.message); }
 }
 
@@ -697,16 +708,39 @@ async function checkParties(now = Date.now()) {
   const events = await calendar.events(iso(addDays(today, -4), 0), iso(addDays(today, 22), 0));
   for (const e of events) {
     const p = e.props || {};
-    if (p.type === 'adultparty' && p.state === 'paid' && Number(p.dep) > 0 && p.date && !p.refrem && !p.refunded) {
-      const endAt = new Date(isoH(p.date, Number(p.end))).getTime() + RULES.refundAfterHours * 3600000;
-      if (now >= endAt) {
-        try {
-          await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Deposit refund due: ${surname(p.ln)} ${String(p.label).toLowerCase()} - ${fmtDate(p.date)}`,
+    if (p.type === 'adultparty' && p.state === 'paid' && p.date) {
+      const when = `${p.label}, ${fmtDate(p.date)}, ${pTime(p)}`, dl = pDeadline(p), name = surname(p.ln);
+      try {
+        if (p.bal === 'due' && p.email && now < dl) {
+          if (!p.rem && now >= pReminder(p)) {
+            const late = now >= dl - 24 * 3600000;
+            await sendEmail({ to: [p.email], subject: `Please pay the balance for your booking by ${fmtMs(dl)}`,
+              intro: `Hi${p.fn ? ' ' + p.fn : ''}, your ${String(p.label).toLowerCase()} at The Silverwing Bar is coming up. Please pay the ${money(Number(p.total))} balance online by ${fmtMs(dl)}. If it is not paid by then, the booking is cancelled${pDep(p) ? ' and the deposit is kept' : ''}.`,
+              rows: [['Booking', when], ['To pay', `${money(Number(p.total))} (${p.items})`], ['Pay securely with Stripe', p.plu || payLink(e.id)]], replyTo: ENQUIRY_TO });
+            await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', ...(late ? { rem2: '1' } : {}) } } }); p.rem = '1'; if (late) p.rem2 = '1';
+          }
+          if (!p.rem2 && now >= dl - 24 * 3600000) {
+            await sendEmail({ to: [p.email], subject: `Final reminder: balance due by ${fmtMs(dl)}`,
+              intro: `Hi${p.fn ? ' ' + p.fn : ''}, this is a final reminder that the ${money(Number(p.total))} balance for your ${String(p.label).toLowerCase()} has not been paid yet. It must be paid by ${fmtMs(dl)}, or the booking is cancelled${pDep(p) ? ' and the deposit is kept' : ''}.`,
+              rows: [['Booking', when], ['To pay', `${money(Number(p.total))} (${p.items})`], ['Pay securely with Stripe', p.plu || payLink(e.id)]], replyTo: ENQUIRY_TO });
+            await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', rem2: '1' } } }); p.rem = '1'; p.rem2 = '1';
+          }
+        }
+        if (p.bal === 'due' && !p.flag && now >= dl) {
+          await calendar.patch(e.id, { summary: adultTitle(adultFromProps(p), 'NOT PAID'), extendedProperties: { private: { ...p, flag: '1' } } }); p.flag = '1';
+          await closeBalanceLink(p.plk);
+          await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Balance NOT paid: ${name} ${String(p.label).toLowerCase()} - ${fmtDate(p.date)}`,
+            intro: `The ${money(Number(p.total))} balance (${p.items}) was not paid by the deadline (${fmtMs(dl)}). Under the booking terms the booking is cancelled${pDep(p) ? ` and the £${pDep(p)} deposit is kept` : ''}. Please contact the customer, and delete it from the calendar if it is cancelled.`,
+            rows: [['Name', `${p.fn} ${p.ln}`], ['Email', p.email], ['Mobile', p.mob], ['Booking', when]], replyTo: p.email || undefined });
+        }
+        const endAt = new Date(isoH(p.date, Number(p.end))).getTime() + RULES.refundAfterHours * 3600000;
+        if (pDep(p) > 0 && !p.refrem && !p.refunded && p.bal !== 'due' && now >= endAt) {
+          await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Deposit refund due: ${name} ${String(p.label).toLowerCase()} - ${fmtDate(p.date)}`,
             intro: `It is now ${RULES.refundAfterHours} hours since this party finished. If there was no damage and the party did not have to be stopped, refund the £${p.dep} deposit in Stripe: open Transactions, find the payment reference below, and click Refund.`,
-            rows: [['Name', `${p.fn} ${p.ln}`], ['Party', `${p.label}, ${fmtDate(p.date)}, ${fmtHour(+p.start)} to ${fmtHour(+p.end)}`], ['Deposit payment reference', p.pi]], replyTo: p.email || undefined });
-          await calendar.patch(e.id, { extendedProperties: { private: { ...p, refrem: '1' } } });
-        } catch (err) { console.error('Adult refund reminder error', err.message); }
-      }
+            rows: [['Name', `${p.fn} ${p.ln}`], ['Party', when], ['Deposit payment reference', p.pi]], replyTo: p.email || undefined });
+          await calendar.patch(e.id, { extendedProperties: { private: { ...p, refrem: '1' } } }); p.refrem = '1';
+        }
+      } catch (err) { console.error('Adult party check error', e.id, err.message); }
       continue;
     }
     if (p.type !== 'kidsparty' || p.state !== 'paid' || !p.date) continue;
@@ -778,9 +812,11 @@ function bookingRow(e, now = nowMs()) {
     const endMs = new Date(e.end).getTime(), dep = Number(p.dep) || 0;
     return { id: e.id, kind: 'adult', label: p.label, date: p.date, start: +p.start, hours: (+p.end) - (+p.start), time: `${fmtHour(+p.start)} to ${fmtHour(+p.end)}`, title: e.summary || '',
       name: `${p.fn || ''} ${p.ln || ''}`.trim(), email: p.email || '', mobile: p.mob || '', guests: p.guests || '', notes: p.notes || '',
-      catering: p.cat === '1', minSpend: p.cat === '1' ? 0 : RULES.adultMinSpend, deposit: dep, total: 0,
-      status: p.state === 'hold' ? 'awaiting' : 'booked', src: 'phone', by: p.by || '', past: endMs < now,
-      refundDue: p.state === 'paid' && dep > 0 && !p.refunded && endMs + RULES.refundAfterHours * 3600000 <= now,
+      catering: p.cat !== 'none', cater: cateringLine(adultFromProps(p)), minSpend: p.cat === 'none' ? RULES.adultMinSpend : 0, deposit: dep,
+      total: Number(p.total) || adultPrice(adultFromProps(p)).total, items: p.items || itemsText(adultPrice(adultFromProps(p)).items), dj: p.dj === '1', quote: p.cat === 'quote',
+      deadline: p.dl ? fmtMs(Number(p.dl)) : '',
+      status: p.state === 'hold' ? 'awaiting' : p.bal === 'due' ? (p.flag ? 'unpaid' : 'baldue') : p.bal === 'paid' ? 'paid' : 'booked', src: 'phone', by: p.by || '', past: endMs < now,
+      refundDue: p.state === 'paid' && dep > 0 && p.bal !== 'due' && !p.refunded && endMs + RULES.refundAfterHours * 3600000 <= now,
       refunded: !!p.refunded, payRef: p.pi || '', holdUntil: p.exp ? Number(p.exp) : null };
   }
   const start = Number(p.start), hours = Number(p.hours);
@@ -823,22 +859,22 @@ app.post('/api/admin/action', needAdmin, async (req, res) => {
   try {
     const e = await calendar.get(id);
     if (!e || !['kidsparty', 'adultparty'].includes(e.props?.type)) return res.status(404).json({ error: 'Booking not found' });
-    if (e.props.type === 'adultparty' && !['depositRefunded', 'cancel'].includes(action)) return res.status(409).json({ error: 'Not for adult parties' });
     const p = e.props, name = surname(p.ln);
     const stamp = new Date().toLocaleString('en-GB', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
     if (action === 'hirePaidAtBar') {
       if (p.state !== 'paid' || p.bal === 'paid') return res.status(409).json({ error: 'Nothing to mark' });
       await closeBalanceLink(p.plk);
-      await calendar.patch(id, { summary: `${name} Kids party - PAID IN FULL`, description: `${e.description || ''}\n\nHire marked as paid at the bar (${stamp})`, extendedProperties: { private: { ...p, bal: 'paid', flag: '' } } });
+      await calendar.patch(id, { summary: isAdultP(p) ? adultTitle(adultFromProps(p), 'PAID IN FULL') : `${name} Kids party - PAID IN FULL`, description: `${e.description || ''}\n\n${isAdultP(p) ? 'Balance' : 'Hire'} marked as paid at the bar (${stamp})`, extendedProperties: { private: { ...p, bal: 'paid', flag: '' } } });
     } else if (action === 'depositRefunded') {
       if (p.state !== 'paid') return res.status(409).json({ error: 'Nothing to mark' });
       await calendar.patch(id, { description: `${e.description || ''}\n\nDeposit marked as refunded (${stamp})`, extendedProperties: { private: { ...p, refunded: '1', refrem: '1' } } });
     } else if (action === 'resendLink') {
-      if (p.state !== 'paid' || p.bal === 'paid' || !p.email) return res.status(409).json({ error: 'No hire left to pay, or no email address' });
-      if (nowMs() >= deadlineMs(p.date, Number(p.start))) return res.status(409).json({ error: 'The payment deadline has passed' });
-      await sendEmail({ to: [p.email], subject: `Pay your party hire by ${fmtDeadline(p.date, Number(p.start))}`,
-        intro: `Hi${p.fn ? ' ' + p.fn : ''}, here is the link to pay the £${p.total} hire for your party at The Silverwing Bar. It must be paid by ${fmtDeadline(p.date, Number(p.start))}, or the party is cancelled and the £${RULES.deposit} deposit is kept.`,
-        rows: [['Party', `${fmtDate(p.date)}, ${fmtHour(+p.start)} to ${fmtHour(+p.start + +p.hours)}`], ['Hire to pay', `£${p.total}`], ['Pay securely with Stripe', p.plu || payLink(id)]], replyTo: ENQUIRY_TO });
+      if (p.state !== 'paid' || p.bal !== 'due' || !p.email) return res.status(409).json({ error: 'Nothing left to pay, or no email address' });
+      if (nowMs() >= pDeadline(p)) return res.status(409).json({ error: 'The payment deadline has passed' });
+      const adult = isAdultP(p), what = adult ? `${money(Number(p.total))} balance (${p.items})` : `£${p.total} hire`;
+      await sendEmail({ to: [p.email], subject: `Pay your ${adult ? 'balance' : 'party hire'} by ${fmtMs(pDeadline(p))}`,
+        intro: `Hi${p.fn ? ' ' + p.fn : ''}, here is the link to pay the ${what} for your ${adult ? String(p.label).toLowerCase() : 'party'} at The Silverwing Bar. It must be paid by ${fmtMs(pDeadline(p))}, or the booking is cancelled${pDep(p) ? ` and the £${pDep(p)} deposit is kept` : ''}.`,
+        rows: [['Booking', `${fmtDate(p.date)}, ${pTime(p)}`], ['To pay', adult ? money(Number(p.total)) : `£${p.total}`], ['Pay securely with Stripe', p.plu || payLink(id)]], replyTo: ENQUIRY_TO });
     } else if (action === 'cancel') {
       await closeBalanceLink(p.plk);
       if (p.state === 'hold' && p.session && !MOCK && stripe) await stripe.checkout.sessions.expire(p.session).catch(() => {});
@@ -853,11 +889,30 @@ app.post('/api/admin/action', needAdmin, async (req, res) => {
 // Any time the bar is open, finishing by closing time. An adult party can follow a kids party (with the gap),
 // but nothing can be booked after an adult party starts. Another adult party on the same day needs the gap either side.
 // £200 returnable deposit by Stripe link (no deposit for funerals: they go straight into the calendar).
-// Minimum spend £500 at the bar, or none if we cater the buffet.
+// Buffet, DJ and door staff are paid online by Stripe link before the party (48 hours before, or the booking is cancelled).
+// Minimum spend £500 at the bar unless we cater. Door staff (£160) is compulsory for adult parties, not funerals.
 const ADULT_TYPES = { birthday: 'Birthday party', wedding: 'Wedding', funeral: 'Funeral', christmas: 'Christmas party', work: 'Work party', other: 'Party' };
+const PRICES = { cold: 8.5, hot: 9.5, basic: 7, soup: 1.5, dj: Number(env.DJ_PRICE || 200), door: Number(env.DOOR_STAFF_PRICE || 160) };
+const CATER = { none: 'Not catering', cold: 'Cold finger buffet', hot: 'Hot finger buffet', basic: 'Basic buffet', quote: 'Something else (we will quote)' };
+const money = n => `£${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const openHour = d => (weekday(d) === 0 ? 11 : 9);           // Sun 11am, Mon-Sat 9am
 const closeHour = d => (weekday(d) === 6 ? 24 : 23);         // Sat midnight, Sun-Fri 11pm
 const minsOf = (d, when) => { const m = minutesOn(d, when); return m === Infinity ? 24 * 60 : m; }; // an end at midnight counts as 24:00
+
+// What the customer pays before the party, from the options chosen
+function adultPrice(m) {
+  const funeral = m.type === 'funeral', items = [];
+  const bn = Number(m.bn) || 0;
+  if (m.cat === 'cold' || m.cat === 'hot' || m.cat === 'basic') {
+    const per = PRICES[m.cat] + (m.cat === 'basic' && m.soup === '1' ? PRICES.soup : 0);
+    items.push([`${CATER[m.cat]}${m.cat === 'basic' && m.soup === '1' ? ' with soup and crusty bread' : ''} for ${bn} (${money(per)} per person)`, Math.round(per * bn * 100) / 100]);
+  }
+  if (m.dj === '1') items.push(['DJ', PRICES.dj]);
+  if (!funeral) items.push(['Door staff', PRICES.door]);
+  const total = Math.round(items.reduce((t, [, v]) => t + v, 0) * 100) / 100;
+  return { items, total, minSpend: m.cat === 'none' ? RULES.adultMinSpend : 0 };
+}
+const itemsText = items => items.map(([k, v]) => `${k} ${money(v)}`).join(', ');
 
 function adultStartsFor(d, events, skipId = null) {
   const gap = RULES.gapHours * 60, open = openHour(d), close = closeHour(d), out = {};
@@ -884,63 +939,99 @@ app.get('/api/admin/adult-availability', needAdmin, async (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today || d > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
   try {
     const events = await liveEvents(iso(addDays(d, -1), 0), iso(addDays(d, 2), 0));
-    res.json({ date: d, open: openHour(d), close: closeHour(d), starts: adultStartsFor(d, events), deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend });
+    res.json({ date: d, open: openHour(d), close: closeHour(d), starts: adultStartsFor(d, events), deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend, prices: PRICES });
   } catch (e) { res.status(502).json({ error: 'Could not read the calendar' }); }
 });
+app.get('/api/admin/prices', needAdmin, (req, res) => res.json({ prices: PRICES, deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend }));
 
+function cateringLine(m) {
+  if (m.cat === 'none') return `Not catered: minimum spend £${RULES.adultMinSpend} at the bar`;
+  if (m.cat === 'quote') return `Catering: something else, we will send a quote${m.qd ? ` (they would like: ${m.qd})` : ''}`;
+  return `${CATER[m.cat]}${m.cat === 'basic' && m.soup === '1' ? ' with soup and crusty bread' : ''} for ${m.bn}`;
+}
 function adultDetails(m) {
-  const start = Number(m.start), end = Number(m.end);
-  const rows = [
+  const pr = adultPrice(m);
+  return [
     ['Event', m.label], ['Name', `${m.firstName} ${m.lastName}`], ['Mobile', m.phone], ['Email', m.email || '-'],
-    ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(end)}`], ['Guests', m.guests],
-    ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar (no minimum spend)' : `Not catered: minimum spend £${RULES.adultMinSpend} at the bar`],
+    ['Date', fmtDate(m.date)], ['Time', `${fmtHour(+m.start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests],
+    ['Buffet', cateringLine(m)], ['DJ', m.dj === '1' ? `Yes (${money(PRICES.dj)})` : 'No'],
+    ...(m.type !== 'funeral' ? [['Door staff', `Yes (${money(PRICES.door)})`]] : []),
     ['Deposit', Number(m.dep) ? `£${m.dep} (returnable)` : 'No deposit'],
+    ['To pay before the party', pr.total ? `${money(pr.total)} (${itemsText(pr.items)})` : 'Nothing'],
     ['Notes', m.notes || '-'],
   ];
-  return rows;
 }
 const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' || m.type === 'birthday' ? 'Adult ' + m.label.toLowerCase() : m.label} - ${status}`;
 const adultTerms = dep => dep ? `Your £${dep} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null;
+const adultFromProps = p => ({ type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests,
+  cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by });
 
-async function adultConfirmEmails(m, ref) {
-  const rows = adultDetails(m);
+// After the deposit (or straight away for a funeral): make the Stripe link for the balance and send the confirmations
+async function adultConfirm(id, m, ref) {
+  const pr = adultPrice(m), now = Date.now();
+  const start = Number(m.start), startMs = new Date(isoH(m.date, start)).getTime();
+  const dl = Math.min(startMs, Math.max(startMs - RULES.balanceDeadlineHours * 3600000, now + 24 * 3600000)); // 48 hours before, or a day to pay if booked late
+  let plk = '', plu = '';
+  if (pr.total > 0) {
+    try { ({ id: plk, url: plu } = await makeBalanceLink(id, pr.total, m.date, start, Number(m.end) - start, m.email, `${m.label} balance`, itemsText(pr.items))); }
+    catch (e) { console.error('Adult payment link error (falling back to the website page)', e.message); }
+  }
+  const extra = { total: String(pr.total), items: itemsText(pr.items).slice(0, 400), bal: pr.total > 0 ? 'due' : 'none', dl: String(dl), ...(plk ? { plk, plu } : {}) };
+  const props0 = adultProps(m, 'paid', { ...(ref ? { pi: String(ref).slice(0, 100) } : {}), exp: '', ...extra });
+  const pseudo = { ...props0, date: m.date, start: String(start) };
+  if (pr.total > 0 && now >= pReminder(pseudo)) Object.assign(props0, { rem: '1' }, now >= dl - 24 * 3600000 ? { rem2: '1' } : {}); // booked late: the confirmation is the reminder
+  const status = pr.total > 0 ? (m.type === 'funeral' ? 'BOOKED' : 'DEPOSIT PAID') : (m.type === 'funeral' ? 'BOOKED' : 'DEPOSIT PAID');
+  await calendar.patch(id, {
+    summary: adultTitle(m, status), status: 'confirmed',
+    description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}${ref ? ' - deposit PAID' : ''}`, ...adultDetails(m).map(([k, v]) => `${k}: ${v}`), ...(pr.total ? [`Balance due by: ${fmtMs(dl)}`] : []), ...(ref ? [`Deposit payment reference: ${ref}`] : [])].join('\n'),
+    extendedProperties: { private: props0 },
+  });
+  const link = plu || payLink(id);
+  const payRows = pr.total > 0 ? [['To pay before the party', `${money(pr.total)}: ${itemsText(pr.items)}`], ['Pay securely with Stripe', link], ['Payment deadline', `${fmtMs(dl)}. If it is not paid by then, the booking is cancelled${Number(m.dep) ? ' and the deposit is kept' : ''}.`]] : [];
   try {
     await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `${m.label} booked: ${surname(m.lastName)} - ${fmtDate(m.date)}`,
-      intro: Number(m.dep) ? `An adult party has been booked by phone${m.by ? ` (taken by ${m.by})` : ''} and the £${m.dep} deposit has been paid.` : `A ${m.label.toLowerCase()} has been booked by phone${m.by ? ` (taken by ${m.by})` : ''}. No deposit is needed.`,
-      rows: [...rows, ...(ref ? [['Deposit payment reference', ref]] : [])], replyTo: m.email || undefined });
+      intro: `${Number(m.dep) ? `An adult party has been booked by phone${m.by ? ` (taken by ${m.by})` : ''} and the £${m.dep} deposit has been paid.` : `A ${m.label.toLowerCase()} has been booked by phone${m.by ? ` (taken by ${m.by})` : ''}. No deposit is needed.`}${pr.total ? ` The customer has been emailed a link to pay the ${money(pr.total)} balance.` : ''}${m.cat === 'quote' ? ' They want a catering quote: please contact them.' : ''}`,
+      rows: [...adultDetails(m), ...(pr.total ? [['Balance due by', fmtMs(dl)]] : []), ...(ref ? [['Deposit payment reference', ref]] : [])], replyTo: m.email || undefined });
   } catch (e) { console.error('Adult bar email error', e.message); }
   if (m.email) {
     try {
       await sendEmail({ to: [m.email], subject: `Your booking is confirmed - ${fmtDate(m.date)}`,
         intro: `Hi ${m.firstName}, thank you for booking with The Silverwing Bar. Your ${m.label.toLowerCase()} is confirmed${Number(m.dep) ? ` and your £${m.dep} deposit has been paid` : ''}.`,
-        rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(+m.start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests],
-          ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar' : `Minimum spend of £${RULES.adultMinSpend} at the bar`],
-          ...(Number(m.dep) ? [['Your deposit', adultTerms(m.dep)]] : [])], replyTo: ENQUIRY_TO });
+        rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests], ['Buffet', m.cat === 'none' ? `Minimum spend of £${RULES.adultMinSpend} at the bar` : m.cat === 'quote' ? 'We will be in touch with a quote for your catering' : cateringLine(m)],
+          ...(m.dj === '1' ? [['DJ', 'Booked']] : []), ...(m.type !== 'funeral' ? [['Door staff', 'Included']] : []),
+          ...payRows, ...(Number(m.dep) ? [['Your deposit', adultTerms(m.dep)]] : [])], replyTo: ENQUIRY_TO });
     } catch (e) { console.error('Adult customer email error', e.message); }
   }
 }
 
 function adultProps(m, state, extra = {}) {
   return { type: 'adultparty', state, atype: m.type, label: m.label.slice(0, 60), fn: m.firstName.slice(0, 40), ln: m.lastName.slice(0, 40), email: (m.email || '').slice(0, 120),
-    mob: m.phone.slice(0, 30), date: m.date, start: String(m.start), end: String(m.end), guests: String(m.guests), cat: m.catering, dep: String(m.dep),
-    notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
+    mob: m.phone.slice(0, 30), date: m.date, start: String(m.start), end: String(m.end), guests: String(m.guests), cat: m.cat, soup: m.soup || '0', bn: String(m.bn || 0), dj: m.dj || '0',
+    qd: (m.qd || '').slice(0, 300), dep: String(m.dep), notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
 }
 
 app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
   if (!calendar.ready()) return res.status(503).json({ error: 'The calendar is not connected' });
   const b = req.body || {}, today = londonDate(new Date());
   const type = ADULT_TYPES[b.type] ? b.type : null;
-  const label = type === 'other' ? (clean(b.otherType, 40) || 'Party') : ADULT_TYPES[type];
-  const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
-    email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), catering: b.catering === true ? '1' : '0', by: clean(b.takenBy, 40) };
   const funeral = type === 'funeral';
+  const label = type === 'other' ? (clean(b.otherType, 40) || 'Party') : ADULT_TYPES[type];
+  const cat = clean(b.cater, 10);
+  const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
+    email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), by: clean(b.takenBy, 40),
+    cat, soup: funeral && cat === 'basic' && b.soup === true ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj === true ? '1' : '0', qd: clean(b.quoteDetails, 300) };
   m.dep = funeral ? 0 : RULES.adultDeposit;
   if (!type) return res.status(400).json({ error: 'Choose the type of event' });
+  const allowed = funeral ? ['none', 'basic', 'quote'] : ['none', 'cold', 'hot', 'quote'];
+  if (!allowed.includes(cat)) return res.status(400).json({ error: 'Choose a buffet option' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(m.date) || m.date < today || m.date > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
   if (!m.firstName || !m.lastName) return res.status(400).json({ error: 'Enter the first and last name' });
   if (!/^[+\d][\d\s()-]{8,}$/.test(m.phone)) return res.status(400).json({ error: 'Enter a valid mobile number' });
-  if ((!funeral || m.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email)) return res.status(400).json({ error: funeral ? 'Check the email address' : 'Enter an email address: the deposit link is sent there' });
   if (!Number.isInteger(m.guests) || m.guests < 1 || m.guests > RULES.maxGuests) return res.status(400).json({ error: `Enter the number of guests (1 to ${RULES.maxGuests})` });
+  if (['cold', 'hot', 'basic'].includes(cat) && (!Number.isInteger(m.bn) || m.bn < 1 || m.bn > RULES.maxGuests)) return res.status(400).json({ error: 'Enter how many people the buffet is for' });
+  if (cat === 'quote' && !m.qd) return res.status(400).json({ error: 'Describe the catering they would like, so we can quote' });
+  const pr = adultPrice(m);
+  if ((!funeral || m.email || pr.total > 0) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email)) return res.status(400).json({ error: 'Enter an email address: the payment link is sent there' });
   try {
     const events = await liveEvents(iso(addDays(m.date, -1), 0), iso(addDays(m.date, 2), 0));
     const starts = adultStartsFor(m.date, events);
@@ -960,8 +1051,8 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
     const rivals = after.filter(e => e.id !== ev.id && daysCovered(e).includes(m.date) && (!mine || e.created <= mine.created));
     if (!(adultStartsFor(m.date, rivals)[m.start] >= m.end)) { await calendar.remove(ev.id); return res.status(409).json({ error: 'That time has just been taken. Pick another.' }); }
     if (funeral) {
-      await adultConfirmEmails(m, null);
-      return res.json({ booked: true, emailed: !!m.email && emailReady() });
+      await adultConfirm(ev.id, m, null);
+      return res.json({ booked: true, emailed: !!m.email && emailReady(), balance: pr.total });
     }
     const meta = { kind: 'adult', eventId: ev.id, date: m.date };
     let url;
@@ -988,11 +1079,13 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
       await sendEmail({ to: [m.email], subject: `Pay your deposit to secure your booking - ${fmtDate(m.date)}`,
         intro: `Hi ${m.firstName}, thank you for booking your ${m.label.toLowerCase()} at The Silverwing Bar. Please pay the £${m.dep} deposit using the secure Stripe link below to secure your date. Your booking is only confirmed once the deposit is paid, and the link stops working after ${RULES.phoneHoldHours} hours.`,
         rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(m.start)} to ${fmtHour(m.end)}`], ['Guests', m.guests],
-          ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar' : `Minimum spend of £${RULES.adultMinSpend} at the bar`],
-          ['Deposit to pay', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
+          ['Buffet', m.cat === 'none' ? `Minimum spend of £${RULES.adultMinSpend} at the bar` : m.cat === 'quote' ? 'We will be in touch with a quote for your catering' : cateringLine(m)],
+          ...(m.dj === '1' ? [['DJ', money(PRICES.dj)]] : []), ['Door staff', money(PRICES.door)],
+          ...(pr.total ? [['Balance', `${money(pr.total)} (${itemsText(pr.items)}), paid online before the party. We will email you a link once your deposit is paid.`]] : []),
+          ['Deposit to pay now', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
       emailed = true;
     } catch (e) { console.error('Adult link email error', e.message); }
-    res.json({ url, amount: m.dep, emailed });
+    res.json({ url, amount: m.dep, emailed, balance: pr.total });
   } catch (e) { console.error('Adult booking error', e.message); res.status(502).json({ error: 'Something went wrong' }); }
 });
 
@@ -1001,15 +1094,8 @@ async function adultPaymentEvent(type, session) {
   const e = await calendar.get(id);
   if (type === 'checkout.session.expired') { if (e && e.props?.state !== 'paid') await calendar.remove(id); return; }
   if (type !== 'checkout.session.completed' || session.payment_status !== 'paid') return;
-  if (!e || e.props?.state === 'paid') return; // already done (or the hold was removed: the bar is told below via Stripe)
-  const p = e.props, ref = session.payment_intent || session.id;
-  const m = { type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests, catering: p.cat, dep: p.dep, notes: p.notes, by: p.by };
-  await calendar.patch(id, {
-    summary: adultTitle(m, 'DEPOSIT PAID'), status: 'confirmed',
-    description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''} - deposit PAID`, ...adultDetails(m).map(([k, v]) => `${k}: ${v}`), `Deposit payment reference: ${ref}`].join('\n'),
-    extendedProperties: { private: { ...p, state: 'paid', pi: String(ref).slice(0, 100), exp: '' } },
-  });
-  await adultConfirmEmails(m, ref);
+  if (!e || e.props?.state === 'paid') return; // already done
+  await adultConfirm(id, adultFromProps(e.props), session.payment_intent || session.id);
 }
 
 // ---- Mock checkout page (test mode only) ----
