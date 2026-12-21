@@ -23,11 +23,12 @@ const TZ = 'Europe/London';
 
 // ---- Booking rules (change these to suit the bar) ----
 export const RULES = {
-  days: (env.PARTY_DAYS || '6,0').split(',').map(Number), // 6 = Saturday, 0 = Sunday
-  starts: (env.PARTY_STARTS || '12,13,14,15,16').split(',').map(Number), // start hours
+  days: (env.PARTY_DAYS || '0,1,2,3,4,5,6').split(',').map(Number), // 0 = Sunday ... 6 = Saturday
+  earliestStart: Number(env.PARTY_EARLIEST_START || 9), // Monday to Saturday: from 9am
+  sundayEarliestStart: Number(env.PARTY_SUNDAY_EARLIEST_START || 11), // Sunday: from 11am
   minHours: Number(env.PARTY_MIN_HOURS || 2),
   maxHours: Number(env.PARTY_MAX_HOURS || 4),
-  latestFinish: Number(env.PARTY_LATEST_FINISH || 18), // must be finished by 6pm
+  latestFinish: Number(env.PARTY_LATEST_FINISH || 18), // must be finished by 6pm, every day
   gapHours: Number(env.PARTY_GAP_HOURS || 2), // gap between one party finishing and the next starting
   perHour: Number(env.PARTY_PRICE_PER_HOUR || 35), // £ per hour
   deposit: Number(env.PARTY_DEPOSIT || 50), // £ deposit paid online
@@ -36,6 +37,11 @@ export const RULES = {
   maxGuests: Number(env.PARTY_MAX_GUESTS || 120),
   holdMinutes: 30, // how long a date is held while the customer pays (Stripe minimum is 30)
 };
+// Start times for a weekday (0 = Sunday): on the hour, from the earliest start until there's just room for the shortest party
+const firstStart = wd => (wd === 0 ? RULES.sundayEarliestStart : RULES.earliestStart);
+const startsForWeekday = wd => { const out = []; for (let h = firstStart(wd); h + RULES.minHours <= RULES.latestFinish; h++) out.push(h); return out; };
+RULES.starts = startsForWeekday(1).concat(startsForWeekday(0)).filter((h, i, a) => a.indexOf(h) === i).sort((a, b) => a - b);
+
 
 // ---- Time helpers (all times are UK time) ----
 function londonOffset(dateStr, hour) {
@@ -224,7 +230,7 @@ function clearZone(e, d) {
 function startsFor(d, events) {
   const zones = events.map(e => clearZone(e, d)).filter(Boolean);
   const starts = {};
-  for (const st of RULES.starts) {
+  for (const st of startsForWeekday(weekday(d))) {
     let longest = 0;
     for (let h = RULES.minHours; h <= Math.min(RULES.maxHours, RULES.latestFinish - st); h++) {
       const a = st * 60, b = (st + h) * 60;
@@ -275,7 +281,7 @@ app.get('/api/config', (req, res) => {
     enabled: calendar.ready() && paymentsReady(),
     enquiries: emailReady(),
     mock: MOCK,
-    rules: { days: RULES.days, starts: RULES.starts, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
+    rules: { days: RULES.days, starts: RULES.starts, earliestStart: RULES.earliestStart, sundayEarliestStart: RULES.sundayEarliestStart, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
     today: todayLondon(),
   });
 });
@@ -308,7 +314,7 @@ app.post('/api/book', async (req, res) => {
   const name = `${firstName} ${lastName}`.trim();
   const child = clean(b.child, 60), age = Number(b.age), guests = Number(b.guests), notes = clean(b.notes, 450);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !bookable(date)) return res.status(400).json({ error: 'That date cannot be booked online.' });
-  if (!RULES.starts.includes(start) || !Number.isInteger(hours) || hours < RULES.minHours || hours > RULES.maxHours || start + hours > RULES.latestFinish)
+  if (!startsForWeekday(weekday(date)).includes(start) || !Number.isInteger(hours) || hours < RULES.minHours || hours > RULES.maxHours || start + hours > RULES.latestFinish)
     return res.status(400).json({ error: 'Please choose a valid start time and length.' });
   if (!firstName || !lastName) return res.status(400).json({ error: 'Please enter your first and last name.' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });

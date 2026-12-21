@@ -24,7 +24,7 @@ await openBooking();
 check((await pg.textContent('.warn')).includes('up to the 12th birthday'), 'Warning notice about 12th birthdays is shown');
 check(!(await pg.isVisible('#kForm')) && !(await pg.isVisible('#eForm')), 'Forms stay hidden until a date and time are picked');
 const dates = await pg.$$eval('#kGrid .day7.ok', els => els.map(e => e.dataset.d));
-const [d1, d2, d3, d4, d5] = dates;
+const [d1, d2, d3, d4] = dates; const d5 = dates[4] || '2027-01-20';
 log('Free dates:', dates.slice(0, 4).join(', '));
 
 const post = (p, body) => fetch(B + p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

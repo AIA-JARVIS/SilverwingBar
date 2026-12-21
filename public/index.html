@@ -610,7 +610,7 @@ async function kInit(){
   try{const r=await fetch('/api/config');if(!r.ok)throw 0;K.cfg=await r.json()}catch(e){return kOffline()}
   if(!K.cfg.enabled)return kOffline();
   const r=K.cfg.rules;
-  $('kNote').textContent=r.days.map(d=>['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][d]).join(' and ')+`, booked at least ${r.minDaysAhead} days ahead`;
+  $('kNote').textContent=(r.days.length===7?`Mon to Sat ${fh(r.earliestStart)} to ${fh(r.latestFinish)}, Sun ${fh(r.sundayEarliestStart)} to ${fh(r.latestFinish)}`:r.days.map(d=>['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'][d]).join(' and '))+`. Book at least ${r.minDaysAhead} days ahead`;
   const first=new Date(K.cfg.today+'T12:00:00');first.setDate(first.getDate()+r.minDaysAhead);
   K.month=new Date(first.getFullYear(),first.getMonth(),1);
   // Open on the first month that has a free date (look up to 3 months ahead)
@@ -651,7 +651,8 @@ function kPickDate(d){
   const info=K.cache[d.slice(0,7)][d], r=K.cfg.rules;
   $('kTime').hidden=false;$('kForm').hidden=true;$('kSum').hidden=true;
   $('kDateLabel').textContent=longDate(d);
-  $('kStarts').innerHTML=r.starts.map(s=>`<button type="button" class="slot" data-s="${s}" ${info[s]?'':'disabled'}>${fh(s)}</button>`).join('');
+  const from=new Date(d+'T12:00:00').getDay()===0?r.sundayEarliestStart:r.earliestStart;
+  $('kStarts').innerHTML=r.starts.filter(s=>s>=from&&s+r.minHours<=r.latestFinish).map(s=>`<button type="button" class="slot" data-s="${s}" ${info[s]?'':'disabled'}>${fh(s)}</button>`).join('');
   $('kHours').innerHTML='<span style="font-size:15px;color:var(--soft)">Choose a start time first</span>';
 }
 function kPickStart(s){

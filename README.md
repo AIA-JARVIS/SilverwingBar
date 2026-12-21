@@ -3,8 +3,8 @@
 The website plus online kids party booking with a £50 deposit.
 
 ## How booking works
-1. The customer picks a free Saturday or Sunday on the website. Dates come from the bar's Google Calendar: anything already in the calendar blocks that time.
-2. They choose a start time (12pm to 4pm) and length (2 to 4 hours, finishing by 6pm). The price is shown at £35 an hour.
+1. The customer picks a free day on the website. Dates come from the bar's Google Calendar: anything already in the calendar blocks that time.
+2. They choose a day (any day), a start time (Monday to Saturday from 9am, Sunday from 11am) and length (2 to 4 hours, finishing by 6pm).
 3. They enter their details and pay the £50 deposit by card on Stripe's secure payment page.
 4. While they pay, the date shows in the calendar as "HOLD - awaiting deposit". If they don't pay within 30 minutes, the hold is removed.
 5. Once paid, the calendar event becomes "Kids party - [child] - DEPOSIT PAID" with all their details and the balance due.
