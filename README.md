@@ -40,3 +40,9 @@ If any of the main settings are missing, the site still works and the booking bo
 - The hire must be paid 48 hours before the party (PARTY_BALANCE_DEADLINE_HOURS). If not, the calendar entry becomes "HIRE NOT PAID" and the bar is emailed to cancel it.
 - 24 hours after a party (PARTY_REFUND_AFTER_HOURS) the bar is emailed a reminder to refund the deposit in Stripe if there was no damage.
 - Calendar titles: "Surname Kids party - DEPOSIT PAID", then "- PAID IN FULL" or "- HIRE NOT PAID".
+
+## Staff dashboard (silverwingbar.co.uk/admin.html)
+- Password protected (ADMIN_PASSWORD in Render). Stays logged in for 60 days on each phone.
+- Bookings: every kids party from Lisa's calendar with its status (awaiting payment, deposit paid, paid in full, hire not paid), contact buttons, and actions: hire paid at the bar, resend pay link, deposit refunded, cancel.
+- Phone booking: same rules and live availability as the website. The customer is emailed a Stripe payment link (deposit or full); the time is held for 23 hours (PARTY_PHONE_HOLD_HOURS) and goes in the calendar as a normal booking once paid. The link can also be sent by text or WhatsApp.
+- Test: MOCK=1 PORT=3457 SITE_URL=http://localhost:3457 node server.js, then node test-admin.js

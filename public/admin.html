@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#173a2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Silverwing Bookings">
+<title>Bookings | The Silverwing Bar</title>
+<style>
+:root{--green:#173a2b;--green2:#1f4a37;--gold:#c9a04a;--ink:#18211c;--soft:#5b665f;--line:#e2e6e1;--bg:#f3f4f1;--red:#a3271b;--amber:#b26a00;--ok:#1d7a45}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--green);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 0;position:sticky;top:0;z-index:5}
+header .top{display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:900px;margin:0 auto}
+header h1{font-size:19px;margin:0;color:var(--gold)}
+header button.link{background:none;border:0;color:#cfd8d2;font:inherit;font-size:14px;padding:8px}
+.tabs{display:flex;gap:4px;max-width:900px;margin:10px auto 0}
+.tabs button{flex:1;background:transparent;border:0;color:#cfd8d2;font-family:inherit;font-size:16px;font-weight:600;padding:12px 8px;border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{color:#fff;border-bottom-color:var(--gold)}
+main{max-width:900px;margin:0 auto;padding:14px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:22px;color:var(--green)}
+.stat span{font-size:12px;color:var(--soft)}
+.filters{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px}
+.filters button,.chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;font:inherit;font-size:14px;white-space:nowrap;color:var(--ink)}
+.filters button[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}
+.bk h3{margin:0;font-size:17px}
+.bk .when{font-weight:700;color:var(--green)}
+.bk .meta{color:var(--soft);font-size:14px;margin-top:4px}
+.bk .row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.badge{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;white-space:nowrap}
+.b-paid{background:#e3f4ea;color:var(--ok)}.b-deposit{background:#fff3d6;color:var(--amber)}.b-unpaid{background:#fde5e2;color:var(--red)}.b-awaiting{background:#e8eefc;color:#2d4fa3}.b-manual{background:#eee;color:#555}
+.money{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;font-size:14px}
+.money b{color:var(--green)}
+.contact{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.contact a{text-decoration:none;color:var(--green);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 16px;border-radius:10px;border:0;background:var(--gold);color:var(--green);font-family:inherit;font-size:15px;font-weight:700;cursor:pointer;text-decoration:none}
+.btn.sec{background:#fff;border:1.5px solid var(--green);color:var(--green)}
+.btn.danger{background:#fff;border:1.5px solid var(--red);color:var(--red)}
+.btn.wide{width:100%}
+.btn:disabled{opacity:.5}
+.alert{font-size:14px;margin-top:8px;padding:8px 10px;border-radius:8px;background:#fde5e2;color:var(--red);font-weight:600}
+.alert.info{background:#fff3d6;color:var(--amber)}
+.empty{text-align:center;color:var(--soft);padding:30px 10px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 5px}
+input,select,textarea{width:100%;font-family:inherit;font-size:16px;padding:12px;border:1.5px solid #cdd3ce;border-radius:10px;background:#fff;color:var(--ink)}
+textarea{min-height:70px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
+.slots{display:flex;flex-wrap:wrap;gap:8px}
+.slots button{min-width:72px;min-height:46px;border-radius:10px;border:1.5px solid var(--green);background:#fff;color:var(--green);font-family:inherit;font-size:15px;font-weight:700}
+.slots button.sel{background:var(--green);color:#fff}
+.slots button:disabled{opacity:.3;border-style:dashed}
+.sumbox{background:var(--green);color:#fff;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:15px}
+.sumbox b{color:var(--gold)}
+.err{color:var(--red);font-weight:700;margin-top:10px}
+.ok{color:var(--ok);font-weight:700}
+.login{max-width:380px;margin:12vh auto 0}
+.small{font-size:13px;color:var(--soft)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="loginView" class="login" hidden>
+  <div class="card">
+    <h2 style="margin:0 0 4px;color:var(--green)">Silverwing bookings</h2>
+    <p class="small" style="margin:0">Staff only. Enter the dashboard password.</p>
+    <form id="loginForm">
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="btn wide" style="margin-top:14px">Log in</button>
+      <p class="err" id="loginErr" hidden></p>
+    </form>
+  </div>
+</div>
+
+<div id="app" hidden>
+<header>
+  <div class="top"><h1>Silverwing bookings</h1><button class="link" id="logout">Log out</button></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tabList" aria-selected="true">Bookings</button>
+    <button role="tab" id="tabNew" aria-selected="false">+ Phone booking</button>
+  </div>
+</header>
+
+<main id="listView">
+  <div class="stats">
+    <div class="stat"><b id="sUp">–</b><span>Upcoming parties</span></div>
+    <div class="stat"><b id="sDue">–</b><span>Hire still to pay</span></div>
+    <div class="stat"><b id="sAct">–</b><span>Need action</span></div>
+  </div>
+  <div class="filters" id="filters">
+    <button data-f="upcoming" aria-pressed="true">Upcoming</button>
+    <button data-f="action" aria-pressed="false">Needs action</button>
+    <button data-f="awaiting" aria-pressed="false">Awaiting payment</button>
+    <button data-f="past" aria-pressed="false">Past</button>
+  </div>
+  <div id="list"><p class="empty">Loading…</p></div>
+  <p class="small" style="text-align:center">Reads Lisa's calendar live. <button class="chip" id="refresh">Refresh</button></p>
+</main>
+
+<main id="newView" hidden>
+  <div class="card">
+    <h2 style="margin:0 0 2px;font-size:19px">Take a booking over the phone</h2>
+    <p class="small" style="margin:0">Same rules as the website. The customer is emailed a Stripe payment link, and the party goes in the calendar once they pay. The time is held for them for 23 hours.</p>
+    <label for="nDate">Date</label>
+    <input type="date" id="nDate">
+    <p class="small" id="nDateMsg"></p>
+    <div id="nTimeBox" hidden>
+      <label>Start time</label>
+      <div class="slots" id="nStarts"></div>
+      <label>How long?</label>
+      <div class="slots" id="nHours"><span class="small">Choose a start time first</span></div>
+    </div>
+    <form id="nForm" hidden novalidate>
+      <div class="grid2">
+        <div><label for="n-first">First name</label><input id="n-first" autocomplete="off"></div>
+        <div><label for="n-last">Last name</label><input id="n-last" autocomplete="off"></div>
+      </div>
+      <label for="n-email">Email (the payment link is sent here)</label><input id="n-email" type="email" inputmode="email" autocomplete="off">
+      <label for="n-mobile">Mobile</label><input id="n-mobile" type="tel" inputmode="tel" autocomplete="off">
+      <div class="grid2">
+        <div><label for="n-child">Child's name</label><input id="n-child" autocomplete="off"></div>
+        <div><label for="n-age">Age they're turning</label><select id="n-age"><option value="">Choose</option></select></div>
+      </div>
+      <div class="grid2">
+        <div><label for="n-guests">Guests</label><input id="n-guests" type="number" inputmode="numeric" min="1" max="120"></div>
+        <div><label for="n-by">Taken by</label><input id="n-by" autocomplete="off" placeholder="Your name"></div>
+      </div>
+      <label for="n-notes">Notes</label><textarea id="n-notes" maxlength="450"></textarea>
+      <div class="sumbox" id="nSum"></div>
+      <p class="alert info">Check with the caller: kids parties up to the 12th birthday only, function suite bar closed (drinks from the main bar in plastic cups), hire paid 48 hours before or the party is cancelled and deposit kept, deposit refunded 24 hours after if no damage.</p>
+      <div class="actions">
+        <button class="btn" type="submit" id="nDep" style="flex:1 1 200px">Send £50 deposit link</button>
+        <button class="btn sec" type="submit" id="nFull" style="flex:1 1 200px">Send full payment link</button>
+      </div>
+      <p class="err" id="nErr" hidden></p>
+    </form>
+  </div>
+  <div class="card" id="nDone" hidden>
+    <h2 style="margin:0;font-size:19px" class="ok">Payment link sent</h2>
+    <p id="nDoneMsg"></p>
+    <div class="actions">
+      <button class="btn sec" id="copyLink" type="button">Copy link</button>
+      <a class="btn sec" id="smsLink">Send by text</a>
+      <a class="btn sec" id="waLink" target="_blank" rel="noopener">Send on WhatsApp</a>
+    </div>
+    <button class="btn wide" id="nAgain" type="button" style="margin-top:14px">Take another booking</button>
+  </div>
+</main>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const fh=h=>h===12?'12pm':h>12?(h-12)+'pm':h+'am';
+const longDate=s=>new Date(s+'T12:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
+const api=async(path,body)=>{const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json().catch(()=>({}));if(r.status===401&&path!=='/api/admin/login'){showLogin();throw new Error('Please log in')}if(!r.ok)throw new Error(j.error||'Something went wrong');return j};
+let data=null, filter='upcoming', cfg=null;
+
+function showLogin(){$('app').hidden=true;$('loginView').hidden=false}
+function showApp(){$('loginView').hidden=true;$('app').hidden=false;load()}
+$('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginErr').hidden=true;
+  try{await api('/api/admin/login',{password:$('pw').value});$('pw').value='';showApp()}catch(x){$('loginErr').textContent=x.message;$('loginErr').hidden=false}});
+$('logout').addEventListener('click',async()=>{await fetch('/api/admin/logout',{method:'POST'});showLogin()});
+
+// ---- Bookings list ----
+const STATUS={paid:['Paid in full','b-paid'],deposit:['Deposit paid','b-deposit'],unpaid:['Hire NOT paid','b-unpaid'],awaiting:['Awaiting payment','b-awaiting'],manual:['Added by hand','b-manual']};
+const needsAction=b=>b.status==='unpaid'||(b.refundDue&&!b.refunded);
+async function load(){
+  try{data=await api('/api/admin/bookings');render()}catch(x){$('list').innerHTML=`<p class="empty">${esc(x.message)}</p>`}
+}
+function render(){
+  const bs=data.bookings, up=bs.filter(b=>!b.past);
+  $('sUp').textContent=up.filter(b=>b.status!=='awaiting').length;
+  $('sDue').textContent='£'+up.filter(b=>b.status==='deposit'||b.status==='unpaid').reduce((t,b)=>t+b.total,0);
+  $('sAct').textContent=bs.filter(b=>b.status==='unpaid'||b.refundDue).length;
+  let list=filter==='upcoming'?up:filter==='past'?bs.filter(b=>b.past).reverse():filter==='awaiting'?bs.filter(b=>b.status==='awaiting'):bs.filter(needsAction);
+  if(!list.length){$('list').innerHTML=`<p class="empty">Nothing here.</p>`;return}
+  $('list').innerHTML=list.map(card).join('');
+}
+function card(b){
+  const [label,cls]=STATUS[b.status]||STATUS.manual;
+  const tel=b.mobile?`<a href="tel:${esc(b.mobile.replace(/\s/g,''))}">📞 Call</a>`:'';
+  const mail=b.email?`<a href="mailto:${esc(b.email)}">✉️ Email</a>`:'';
+  const money=b.status==='manual'?'':`<div class="money"><span>Deposit: <b>£${b.deposit}</b>${b.refunded?' (refunded)':''}</span><span>Hire: <b>£${b.total}</b> ${b.status==='paid'?'paid':b.status==='awaiting'?'':'to pay'}</span>${b.status==='deposit'&&b.deadline?`<span>Due by <b>${esc(b.deadline)}</b></span>`:''}</div>`;
+  let alerts='';
+  if(b.status==='unpaid')alerts+=`<p class="alert">Hire not paid by the deadline. Under the terms the party is cancelled and the deposit kept. Call the customer, then cancel it below or mark it paid.</p>`;
+  if(b.refundDue&&!b.refunded)alerts+=`<p class="alert info">Deposit refund due: if there was no damage, refund £${b.deposit} in Stripe${b.full?' (change the amount to £'+b.deposit+', this payment included the hire)':''}${b.payRef?` · ref ${esc(b.payRef)}`:''}, then tick it off here.</p>`;
+  if(b.status==='awaiting'&&b.holdUntil)alerts+=`<p class="alert info">Waiting for the customer to pay. Time held until ${new Date(b.holdUntil).toLocaleString('en-GB',{weekday:'short',hour:'numeric',minute:'2-digit'})}.</p>`;
+  const act=[];
+  if(b.status==='deposit'||b.status==='unpaid')act.push(`<button class="btn" data-a="hirePaidAtBar" data-id="${esc(b.id)}">Hire paid at the bar</button>`);
+  if(b.status==='deposit'&&!b.past)act.push(`<button class="btn sec" data-a="resendLink" data-id="${esc(b.id)}">Resend pay link</button>`);
+  if(b.refundDue&&!b.refunded)act.push(`<button class="btn sec" data-a="depositRefunded" data-id="${esc(b.id)}">Deposit refunded ✓</button>`);
+  if(!b.past&&b.status!=='manual')act.push(`<button class="btn danger" data-a="cancel" data-id="${esc(b.id)}">Cancel booking</button>`);
+  return `<div class="card bk"><div class="row"><div><div class="when">${esc(longDate(b.date))} · ${esc(b.time)}</div><h3>${esc(b.name||b.title)}</h3></div><span class="badge ${cls}">${label}</span></div>
+  <div class="meta">${b.child?esc(b.child)+(b.age?` (turning ${esc(b.age)})`:'')+' · ':''}${b.guests?esc(b.guests)+' guests · ':''}${b.src==='phone'?'Phone booking':b.src==='website'?'Website booking':'In calendar'}</div>
+  ${b.notes?`<div class="meta">📝 ${esc(b.notes)}</div>`:''}${money}${alerts}
+  <div class="contact">${tel}${mail}${b.mobile?`<span class="small" style="align-self:center">${esc(b.mobile)}</span>`:''}</div>
+  ${act.length?`<div class="actions">${act.join('')}</div>`:''}</div>`;
+}
+$('filters').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;filter=b.dataset.f;document.querySelectorAll('#filters button').forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
+$('refresh').addEventListener('click',load);
+$('list').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;
+  const a=b.dataset.a, bk=data.bookings.find(x=>x.id===b.dataset.id);
+  const q={hirePaidAtBar:`Mark the £${bk.total} hire as paid at the bar for ${bk.name}?`,resendLink:`Email the payment link to ${bk.email} again?`,depositRefunded:`Have you refunded the £${bk.deposit} deposit in Stripe for ${bk.name}?`,cancel:`Cancel ${bk.name}'s party on ${longDate(bk.date)}? It will be removed from the calendar. Any refund must be done in Stripe.`}[a];
+  if(!confirm(q))return;
+  b.disabled=true;
+  try{await api('/api/admin/action',{id:bk.id,action:a});if(a==='resendLink')alert('Payment link sent to '+bk.email);await load()}catch(x){alert(x.message);b.disabled=false}
+});
+
+// ---- Phone booking ----
+const N={cache:{},date:null,start:null,hours:null,url:null};
+for(let i=1;i<=12;i++)$('n-age').insertAdjacentHTML('beforeend',`<option value="${i}">${i}</option>`);
+$('tabList').addEventListener('click',()=>tab(false));
+$('tabNew').addEventListener('click',()=>tab(true));
+function tab(n){$('tabList').setAttribute('aria-selected',!n);$('tabNew').setAttribute('aria-selected',n);$('listView').hidden=n;$('newView').hidden=!n;if(!n)load();else initNew()}
+async function initNew(){
+  if(!cfg){const c=await fetch('/api/config').then(r=>r.json());cfg=c.rules;cfg.today=c.today;
+    const min=new Date(cfg.today+'T12:00:00');min.setDate(min.getDate()+cfg.minDaysAhead);const max=new Date(cfg.today+'T12:00:00');max.setDate(max.getDate()+cfg.maxDaysAhead);
+    const f=d=>d.toISOString().slice(0,10);$('nDate').min=f(min);$('nDate').max=f(max);$('nDateMsg').textContent=`Bookable from ${longDate(f(min))} (at least ${cfg.minDaysAhead} days ahead).`}
+}
+$('nDate').addEventListener('change',async()=>{
+  const d=$('nDate').value;N.date=d;N.start=N.hours=null;$('nForm').hidden=true;$('nTimeBox').hidden=true;if(!d)return;
+  $('nDateMsg').textContent='Checking the calendar…';
+  try{const m=d.slice(0,7);if(!N.cache[m])N.cache[m]=(await fetch('/api/availability?month='+m).then(r=>r.json())).dates;
+    const info=N.cache[m][d];
+    if(!info){$('nDateMsg').textContent='That date can\'t be booked (too soon or too far ahead).';return}
+    if(!Object.keys(info).length){$('nDateMsg').textContent='Sorry, that day is fully booked.';return}
+    $('nDateMsg').textContent=longDate(d);
+    const from=new Date(d+'T12:00:00').getDay()===0?cfg.sundayEarliestStart:cfg.earliestStart;
+    $('nStarts').innerHTML=cfg.starts.filter(s=>s>=from&&s+cfg.minHours<=cfg.latestFinish).map(s=>`<button type="button" data-s="${s}" ${info[s]?'':'disabled'}>${fh(s)}</button>`).join('');
+    $('nHours').innerHTML='<span class="small">Choose a start time first</span>';$('nTimeBox').hidden=false;
+  }catch(x){$('nDateMsg').textContent='Could not check the calendar.'}
+});
+$('nStarts').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b||b.disabled)return;N.start=+b.dataset.s;N.hours=null;$('nForm').hidden=true;
+  document.querySelectorAll('#nStarts button').forEach(x=>x.classList.toggle('sel',x===b));
+  const max=N.cache[N.date.slice(0,7)][N.date][N.start];let h='';for(let n=cfg.minHours;n<=cfg.maxHours;n++)h+=`<button type="button" data-h="${n}" ${n<=max?'':'disabled'}>${n} hrs</button>`;$('nHours').innerHTML=h});
+$('nHours').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(!b||b.disabled)return;N.hours=+b.dataset.h;
+  document.querySelectorAll('#nHours button').forEach(x=>x.classList.toggle('sel',x===b));
+  const hire=N.hours*cfg.perHour;
+  $('nSum').innerHTML=`<b>${esc(longDate(N.date))}</b>, ${fh(N.start)} to ${fh(N.start+N.hours)} (${N.hours} hours)<br>Hire <b>£${hire}</b> + returnable deposit <b>£${cfg.deposit}</b>`;
+  $('nDep').textContent=`Send £${cfg.deposit} deposit link`;$('nFull').textContent=`Send full payment link (£${hire+cfg.deposit})`;
+  $('nForm').hidden=false;$('nForm').scrollIntoView({behavior:'smooth',block:'start'})});
+$('nForm').addEventListener('submit',async e=>{e.preventDefault();
+  const v=id=>$(id).value.trim(), err=$('nErr');err.hidden=true;
+  const full=e.submitter&&e.submitter.id==='nFull';
+  if(!v('n-first')||!v('n-last')||!v('n-email')||!v('n-mobile')||!v('n-age')||!v('n-guests')){err.textContent='Please fill in first and last name, email, mobile, age and guests.';err.hidden=false;return}
+  $('nDep').disabled=$('nFull').disabled=true;
+  try{
+    const j=await api('/api/admin/book',{date:N.date,start:N.start,hours:N.hours,firstName:v('n-first'),lastName:v('n-last'),email:v('n-email'),mobile:v('n-mobile'),child:v('n-child'),age:+v('n-age'),guests:+v('n-guests'),notes:v('n-notes'),takenBy:v('n-by'),payFull:full});
+    N.url=j.url;
+    const msg=`Hi ${v('n-first')}, here is the secure link to pay £${j.amount} for your party at The Silverwing Bar on ${longDate(N.date)}: ${j.url}`;
+    $('nDoneMsg').innerHTML=(j.emailed?`The £${j.amount} payment link has been emailed to <b>${esc(v('n-email'))}</b>.`:`<span class="err">The email could not be sent.</span> Send the link by text or WhatsApp instead.`)+` The time is held for 23 hours. The party goes in the calendar as soon as they pay.<br><span class="small">Ask them to check their junk folder if they can't see the email.</span>`;
+    $('smsLink').href=`sms:${v('n-mobile').replace(/\s/g,'')}${/iPhone|iPad/.test(navigator.userAgent)?'&':'?'}body=${encodeURIComponent(msg)}`;
+    const wa=v('n-mobile').replace(/[^\d+]/g,'').replace(/^\+/,'').replace(/^0/,'44');
+    $('waLink').href=`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`;
+    $('nForm').hidden=true;$('nTimeBox').hidden=true;$('nDone').hidden=false;$('nDone').scrollIntoView({behavior:'smooth'});
+  }catch(x){err.textContent=x.message;err.hidden=false;if(/taken/.test(x.message)){delete N.cache[N.date.slice(0,7)];$('nDate').dispatchEvent(new Event('change'))}}
+  finally{$('nDep').disabled=$('nFull').disabled=false}
+});
+$('copyLink').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(N.url);$('copyLink').textContent='Copied ✓'}catch(e){prompt('Copy this link',N.url)}});
+$('nAgain').addEventListener('click',()=>{$('nDone').hidden=true;$('nForm').reset();$('nDate').value='';N.date=N.start=N.hours=null;N.cache={};$('copyLink').textContent='Copy link';window.scrollTo(0,0)});
+
+fetch('/api/admin/me').then(r=>r.json()).then(m=>m.loggedIn?showApp():showLogin()).catch(showLogin);
+}
+</script>
+</body>
+</html>
