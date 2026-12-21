@@ -357,7 +357,7 @@ async function bookHandler(req, res, opts = {}) {
     const total = hours * RULES.perHour;
     const balance = total; // the deposit is separate and returned after the party
     const details = [
-      opts.phone ? `Kids party booked by phone${opts.by ? ' (taken by ' + opts.by + ')' : ''}` : `Kids party booked online`,
+      opts.phone ? `Kids party booked ${viaText(opts.src)}${opts.by ? ' (taken by ' + opts.by + ')' : ''}` : `Kids party booked online`,
       `Customer: ${name}`, `Phone: ${phone}`, `Email: ${email}`,
       `Child: ${child || '-'} (turning ${age})`, `Guests: ${guests}`,
       `Time: ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`,
@@ -374,7 +374,7 @@ async function bookHandler(req, res, opts = {}) {
       start: { dateTime: iso(date, start), timeZone: TZ },
       end: { dateTime: iso(date, start + hours), timeZone: TZ },
       status: 'tentative',
-      extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), ...(opts.phone ? { src: 'phone' } : {}) } },
+      extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), ...(opts.phone ? { src: opts.src || 'phone' } : {}) } },
     });
 
     // Double booking guard: if two people held the same slot at the same moment, the later one gives way
@@ -390,12 +390,12 @@ async function bookHandler(req, res, opts = {}) {
       return res.status(409).json({ error: 'Sorry, that time has just been taken. Please pick another.' });
     }
 
-    const meta = { ...(opts.phone ? { src: 'phone' } : {}), full: payFull ? '1' : '0', eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
+    const meta = { ...(opts.phone ? { src: opts.src || 'phone' } : {}), full: payFull ? '1' : '0', eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
     let url;
     if (MOCK) {
       const id = 'mock_' + crypto.randomUUID();
       mockSessions.set(id, { id, metadata: meta, customer_email: email, status: 'open', amount_total: (RULES.deposit + (payFull ? total : 0)) * 100 });
-      await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), session: id, ...(opts.phone ? { src: 'phone' } : {}) } } });
+      await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), session: id, ...(opts.phone ? { src: opts.src || 'phone' } : {}) } } });
       url = `${SITE_URL}/mock-checkout?session=${id}`;
     } else {
       let session;
@@ -428,7 +428,7 @@ async function bookHandler(req, res, opts = {}) {
         await calendar.remove(ev.id).catch(() => {});
         throw e;
       }
-      await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), session: session.id, ...(opts.phone ? { src: 'phone' } : {}) } } });
+      await calendar.patch(ev.id, { extendedProperties: { private: { type: 'kidsparty', state: 'hold', exp: String(exp), session: session.id, ...(opts.phone ? { src: opts.src || 'phone' } : {}) } } });
       url = session.url;
     }
     if (opts.phone) {
@@ -436,13 +436,13 @@ async function bookHandler(req, res, opts = {}) {
       let emailed = false;
       try {
         await sendEmail({ to: [email], subject: `Pay to secure your kids party - ${fmtDate(date)}`,
-          intro: `Hi ${firstName}, thank you for booking your party at The Silverwing Bar over the phone. Please pay £${amount} using the secure Stripe link below to secure your date. Your date is held for ${RULES.holdMinutes} minutes: after that the link stops working and the date can be booked by someone else.`,
+          intro: `Hi ${firstName}, thank you for booking your party at The Silverwing Bar${opts.src === 'aia' ? '' : ' over the phone'}. Please pay £${amount} using the secure Stripe link below to secure your date. Your date is held for ${RULES.holdMinutes} minutes: after that the link stops working and the date can be booked by someone else.`,
           rows: [['Date', fmtDate(date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
             ['To pay now', payFull ? `£${amount} (£${total} hire + £${RULES.deposit} returnable deposit)` : `£${RULES.deposit} returnable deposit (the £${total} hire is paid in the week of your party)`],
             ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
         emailed = true;
       } catch (e) { console.error('Phone booking email error', e.message); }
-      return res.json({ url, amount, emailed, eventId: ev.id });
+      return res.json({ url, amount, emailed, eventId: ev.id, holdMinutes: RULES.holdMinutes });
     }
     res.json({ url });
   } catch (e) {
@@ -844,7 +844,7 @@ function bookingRow(e, now = nowMs()) {
       catering: p.cat !== 'none', cater: cateringLine(adultFromProps(p)), minSpend: p.cat === 'none' ? RULES.adultMinSpend : 0, deposit: dep,
       total: Number(p.total) || adultPrice(adultFromProps(p)).total, items: p.items || itemsText(adultPrice(adultFromProps(p)).items), dj: p.dj === '1', quote: p.cat === 'quote',
       deadline: p.dl ? fmtMs(Number(p.dl)) : '',
-      status: p.state === 'hold' ? 'awaiting' : p.bal === 'due' ? (p.flag ? 'unpaid' : 'baldue') : p.bal === 'paid' ? 'paid' : 'booked', src: 'phone', by: p.by || '', past: endMs < now,
+      status: p.state === 'hold' ? 'awaiting' : p.bal === 'due' ? (p.flag ? 'unpaid' : 'baldue') : p.bal === 'paid' ? 'paid' : 'booked', src: p.src || 'phone', by: p.by || '', past: endMs < now,
       refundDue: p.state === 'paid' && dep > 0 && p.bal !== 'due' && !p.refunded && endMs + RULES.refundAfterHours * 3600000 <= now,
       refunded: !!p.refunded, payRef: p.pi || '', holdUntil: p.exp ? Number(p.exp) : null };
   }
@@ -920,6 +920,7 @@ app.post('/api/admin/action', needAdmin, async (req, res) => {
 // £200 returnable deposit by Stripe link (no deposit for funerals: they go straight into the calendar).
 // Buffet, DJ and door staff are paid online by Stripe link before the party (48 hours before, or the booking is cancelled).
 // Minimum spend £500 at the bar unless we cater. Door staff (£160) is compulsory for adult parties, not funerals.
+const viaText = src => (src === 'aia' ? 'through Facebook/Instagram messages (AIA)' : 'by phone');
 const ADULT_TYPES = { birthday: 'Birthday party', wedding: 'Wedding', funeral: 'Funeral', christmas: 'Christmas party', work: 'Work party', other: 'Party' };
 const PRICES = { cold: 8.5, hot: 9.5, basic: 7, soup: 1.5, dj: Number(env.DJ_PRICE || 200), door: Number(env.DOOR_STAFF_PRICE || 160) };
 const CATER = { none: 'Not catering', cold: 'Cold finger buffet', hot: 'Hot finger buffet', basic: 'Basic buffet', quote: 'Something else (we will quote)' };
@@ -1001,7 +1002,7 @@ const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' ?
 const TEEN_TERM = 'If we find out the party is for a 13th to 20th birthday, we reserve the right to cancel the party at any point and keep any and all money paid, including deposits.';
 const adultTerms = dep => dep ? `Your £${dep} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null;
 const adultFromProps = p => ({ type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests,
-  cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by, teen: p.teen });
+  cat: p.cat, soup: p.soup, bn: p.bn, dj: p.dj, qd: p.qd, dep: p.dep, notes: p.notes, by: p.by, teen: p.teen, src: p.src });
 
 // After the deposit (or straight away for a funeral): make the Stripe link for the balance and send the confirmations
 async function adultConfirm(id, m, ref) {
@@ -1020,14 +1021,14 @@ async function adultConfirm(id, m, ref) {
   const status = pr.total > 0 ? (m.type === 'funeral' ? 'BOOKED' : 'DEPOSIT PAID') : (m.type === 'funeral' ? 'BOOKED' : 'DEPOSIT PAID');
   await calendar.patch(id, {
     summary: adultTitle(m, status), status: 'confirmed',
-    description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}${ref ? ' - deposit PAID' : ''}`, ...adultDetails(m).map(([k, v]) => `${k}: ${v}`), ...(pr.total ? [`Balance due by: ${fmtMs(dl)}`] : []), ...(ref ? [`Deposit payment reference: ${ref}`] : [])].join('\n'),
+    description: [`${m.label} booked ${viaText(m.src)}${m.by ? ` (taken by ${m.by})` : ''}${ref ? ' - deposit PAID' : ''}`, ...adultDetails(m).map(([k, v]) => `${k}: ${v}`), ...(pr.total ? [`Balance due by: ${fmtMs(dl)}`] : []), ...(ref ? [`Deposit payment reference: ${ref}`] : [])].join('\n'),
     extendedProperties: { private: props0 },
   });
   const link = plu || payLink(id);
   const payRows = pr.total > 0 ? [['To pay before the party', `${money(pr.total)}: ${itemsText(pr.items)}`], ['Pay securely with Stripe', link], ['Payment deadline', `${fmtMs(dl)}. If it is not paid by then, the booking is cancelled${Number(m.dep) ? ' and the deposit is kept' : ''}.`]] : [];
   try {
     await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `${m.label} booked: ${surname(m.lastName)} - ${fmtDate(m.date)}`,
-      intro: `${Number(m.dep) ? `An adult party has been booked by phone${m.by ? ` (taken by ${m.by})` : ''} and the £${m.dep} deposit has been paid.` : `A ${m.label.toLowerCase()} has been booked by phone${m.by ? ` (taken by ${m.by})` : ''}. No deposit is needed.`}${pr.total ? ` The customer has been emailed a link to pay the ${money(pr.total)} balance.` : ''}${m.cat === 'quote' ? ' They want a catering quote: please contact them.' : ''}`,
+      intro: `${Number(m.dep) ? `An adult party has been booked ${viaText(m.src)}${m.by ? ` (taken by ${m.by})` : ''} and the £${m.dep} deposit has been paid.` : `A ${m.label.toLowerCase()} has been booked ${viaText(m.src)}${m.by ? ` (taken by ${m.by})` : ''}. No deposit is needed.`}${pr.total ? ` The customer has been emailed a link to pay the ${money(pr.total)} balance.` : ''}${m.cat === 'quote' ? ' They want a catering quote: please contact them.' : ''}`,
       rows: [...adultDetails(m), ...(pr.total ? [['Balance due by', fmtMs(dl)]] : []), ...(ref ? [['Deposit payment reference', ref]] : [])], replyTo: m.email || undefined });
   } catch (e) { console.error('Adult bar email error', e.message); }
   if (m.email) {
@@ -1044,10 +1045,11 @@ async function adultConfirm(id, m, ref) {
 function adultProps(m, state, extra = {}) {
   return { type: 'adultparty', state, atype: m.type, label: m.label.slice(0, 60), fn: m.firstName.slice(0, 40), ln: m.lastName.slice(0, 40), email: (m.email || '').slice(0, 120),
     mob: m.phone.slice(0, 30), date: m.date, start: String(m.start), end: String(m.end), guests: String(m.guests), cat: m.cat, soup: m.soup || '0', bn: String(m.bn || 0), dj: m.dj || '0',
-    qd: (m.qd || '').slice(0, 300), dep: String(m.dep), ...(m.teen === '1' ? { teen: '1' } : {}), notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
+    qd: (m.qd || '').slice(0, 300), dep: String(m.dep), ...(m.teen === '1' ? { teen: '1' } : {}), notes: (m.notes || '').slice(0, 300), src: m.src || 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
 }
 
-app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
+app.post('/api/admin/book-adult', needAdmin, (req, res) => bookAdultHandler(req, res));
+async function bookAdultHandler(req, res, opts = {}) {
   if (!calendar.ready()) return res.status(503).json({ error: 'The calendar is not connected' });
   const b = req.body || {}, today = londonDate(new Date());
   const type = ADULT_TYPES[b.type] ? b.type : null;
@@ -1057,7 +1059,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
   const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
     email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), by: clean(b.takenBy, 40),
     bday: type === 'birthday' ? Number(b.birthday) : 0, teen: type === 'birthday' && b.teenWarned === true ? '1' : '0',
-    cat, soup: funeral && cat === 'basic' && b.soup === true ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj === true ? '1' : '0', qd: clean(b.quoteDetails, 300) };
+    cat, soup: funeral && cat === 'basic' && b.soup === true ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj === true ? '1' : '0', qd: clean(b.quoteDetails, 300), src: opts.src || 'phone' };
   m.dep = funeral ? 0 : RULES.adultDeposit;
   if (!type) return res.status(400).json({ error: 'Choose the type of event' });
   if (type === 'birthday' && (!Number.isInteger(m.bday) || m.bday < MIN_ADULT_BIRTHDAY || m.bday > 120)) return res.status(400).json({ error: `We only take birthday parties for 21st birthdays and over` });
@@ -1079,7 +1081,7 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
     const holdMs = RULES.holdMinutes * 60000, exp = Date.now() + holdMs;
     const ev = await calendar.insert({
       summary: funeral ? adultTitle(m, 'BOOKED') : `HOLD - ${adultTitle(m, 'awaiting deposit')}`,
-      description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}`, ...rows.map(([k, v]) => `${k}: ${v}`), ...(funeral ? [] : ['', `Status: waiting for the £${m.dep} deposit. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`])].join('\n'),
+      description: [`${m.label} booked ${viaText(m.src)}${m.by ? ` (taken by ${m.by})` : ''}`, ...rows.map(([k, v]) => `${k}: ${v}`), ...(funeral ? [] : ['', `Status: waiting for the £${m.dep} deposit. This hold is removed automatically if not paid within ${RULES.holdMinutes} minutes.`])].join('\n'),
       start: { dateTime: isoH(m.date, m.start), timeZone: TZ }, end: { dateTime: isoH(m.date, m.end), timeZone: TZ },
       status: funeral ? 'confirmed' : 'tentative',
       extendedProperties: { private: adultProps(m, funeral ? 'paid' : 'hold', funeral ? {} : { exp: String(exp) }) },
@@ -1125,9 +1127,9 @@ app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
           ['Deposit to pay now', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ...(m.teen === '1' ? [['Please note', TEEN_TERM]] : []), ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
       emailed = true;
     } catch (e) { console.error('Adult link email error', e.message); }
-    res.json({ url, amount: m.dep, emailed, balance: pr.total });
+    res.json({ url, amount: m.dep, emailed, balance: pr.total, eventId: ev.id, holdMinutes: RULES.holdMinutes });
   } catch (e) { console.error('Adult booking error', e.message); res.status(502).json({ error: 'Something went wrong' }); }
-});
+}
 
 async function adultPaymentEvent(type, session) {
   const id = session.metadata?.eventId;
@@ -1137,6 +1139,98 @@ async function adultPaymentEvent(type, session) {
   if (!e || e.props?.state === 'paid') return; // already done
   await adultConfirm(id, adultFromProps(e.props), session.payment_intent || session.id);
 }
+
+// ---- Private booking connection for AIA (answers Facebook/Instagram messages and takes bookings) ----
+// Every call needs the header  Authorization: Bearer <AGENT_API_KEY>.  Same rules, prices and holds as the website and phone form.
+const AGENT_KEY = env.AGENT_API_KEY || (MOCK ? 'test-agent-key' : '');
+const agentTries = new Map();
+function needAgent(req, res, next) {
+  if (!AGENT_KEY) return res.status(503).json({ error: 'AIA connection not switched on' });
+  const given = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const ok = given.length === AGENT_KEY.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(AGENT_KEY));
+  if (!ok) return res.status(401).json({ error: 'Not allowed' });
+  const now = Date.now(), recent = (agentTries.get('k') || []).filter(t => now - t < 60000);
+  if (recent.length >= 120) return res.status(429).json({ error: 'Too many requests, slow down' });
+  recent.push(now); agentTries.set('k', recent);
+  next();
+}
+const KIDS_TERMS = `Kids parties are for birthdays up to the 12th birthday only. If it turns out not to be a kids party, we will not open the venue, or you will be asked to leave the venue, and you will lose your deposit. The function suite bar is not open for children's parties: drinks can be bought in the main bar and brought through in plastic cups. The hire must be paid at least ${RULES.balanceDeadlineHours} hours before the party or the party is cancelled and the deposit kept. The £${RULES.deposit} deposit is refunded ${RULES.refundAfterHours} hours after the party if there is no damage and the party did not have to be stopped.`;
+
+app.get('/api/agent/info', needAgent, (req, res) => res.json({
+  business: { name: 'The Silverwing Bar', address: '2 Parkhead Gardens, Edinburgh EH11 4SQ', phone: '0131 443 3599', email: [].concat(ENQUIRY_TO)[0], website: SITE_URL },
+  openingHours: { 'Monday-Friday': '9am to 11pm', Saturday: '9am to midnight', Sunday: '11am to 11pm' },
+  holdMinutes: RULES.holdMinutes,
+  eventTypes: { kids: 'Kids party (birthdays up to the 12th)', ...Object.fromEntries(Object.entries(ADULT_TYPES).map(([k, v]) => [k, v])) },
+  kids: { maxAge: 12, perHour: RULES.perHour, deposit: RULES.deposit, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: '6pm', earliestStart: 'Mon-Sat 9am, Sun 11am',
+    minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, payOptions: { deposit: `£${RULES.deposit} now, hire paid online in the party week (at least ${RULES.balanceDeadlineHours} hours before)`, full: 'hire plus deposit all now' }, terms: KIDS_TERMS },
+  adult: { deposit: RULES.adultDeposit, funeralDeposit: 0, minSpend: RULES.adultMinSpend, minSpendNote: `£${RULES.adultMinSpend} minimum spend at the bar unless we cater the buffet`,
+    buffet: { cold: `Cold finger buffet £${PRICES.cold.toFixed(2)} per person`, hot: `Hot finger buffet £${PRICES.hot.toFixed(2)} per person`, basic: `Funerals only: basic buffet £${PRICES.basic} per person, add soup and crusty bread £${PRICES.soup.toFixed(2)} per person`, quote: 'Something else: we will quote' },
+    dj: PRICES.dj, doorStaff: { price: PRICES.door, note: 'Compulsory for all adult parties except funerals' },
+    birthday: { minBirthday: MIN_ADULT_BIRTHDAY, start: '7:30pm', finish: 'by closing (11pm, midnight on Saturdays)', teenTerm: TEEN_TERM },
+    times: 'Any time the bar is open, finishing by closing (11pm, midnight on Saturdays)', balance: `Buffet, DJ and door staff paid online by link ${RULES.balanceDeadlineHours} hours before the party`, depositTerms: adultTerms(RULES.adultDeposit),
+    funerals: 'Funerals are not booked through messages: pass them to the bar team' },
+  sameDayRules: 'An adult party can follow a kids party (2 hour gap). No kids party can be booked after an adult party starts.',
+}));
+
+app.get('/api/agent/availability', needAgent, async (req, res) => {
+  const type = clean(req.query.type, 20), date = clean(req.query.date, 10), month = clean(req.query.month, 7);
+  try {
+    if (type === 'kids') {
+      if (/^\d{4}-\d{2}$/.test(month)) {
+        const from = `${month}-01`, to = addDays(addDays(from, 32).slice(0, 8) + '01', -1);
+        const av = await availability(from, to);
+        return res.json({ type, month, dates: Object.fromEntries(Object.entries(av).map(([d, st]) => [d, Object.keys(st).length ? 'available' : 'booked'])) });
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'Give date=YYYY-MM-DD or month=YYYY-MM' });
+      if (!bookable(date)) return res.json({ type, date, bookable: false, reason: `Kids parties must be booked ${RULES.minDaysAhead} to ${RULES.maxDaysAhead} days ahead` });
+      const st = (await availability(date, date))[date] || {};
+      return res.json({ type, date, bookable: true, startTimes: Object.entries(st).map(([h, max]) => ({ start: Number(h), label: fmtHour(Number(h)), maxHours: max })) });
+    }
+    if (!ADULT_TYPES[type]) return res.status(400).json({ error: 'Unknown type' });
+    const today = londonDate(new Date());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
+    const events = await liveEvents(iso(addDays(date, -1), 0), iso(addDays(date, 2), 0));
+    const st = adultStartsFor(date, events, null, type);
+    res.json({ type, date, startTimes: Object.entries(st).map(([h, maxEnd]) => ({ start: Number(h), label: fmtHour(Number(h)), latestFinish: maxEnd, latestFinishLabel: fmtHour(maxEnd) })) });
+  } catch (e) { res.status(502).json({ error: 'Could not read the calendar' }); }
+});
+
+function agentQuote(b) {
+  if (b.type === 'kids') {
+    const hours = Number(b.hours), hire = hours * RULES.perHour;
+    return { description: `Kids party for ${b.child ? b.child + ', ' : ''}turning ${b.age}, ${fmtDate(b.date)}, ${fmtHour(+b.start)} to ${fmtHour(+b.start + hours)} (${hours} hours), ${b.guests} guests`,
+      items: [[`Hire: ${hours} hours x £${RULES.perHour}`, hire]], total: hire, deposit: RULES.deposit, payNow: b.payFull ? hire + RULES.deposit : RULES.deposit, payLater: b.payFull ? 0 : hire };
+  }
+  const m = { type: b.type, cat: b.cater, soup: b.soup ? '1' : '0', bn: Number(b.buffetFor) || 0, dj: b.dj ? '1' : '0' };
+  const pr = adultPrice(m);
+  const label = b.type === 'birthday' && b.birthday ? `${ordinal(Number(b.birthday))} birthday party` : ADULT_TYPES[b.type] || 'Party';
+  return { description: `${label}, ${b.date ? fmtDate(b.date) : ''}${b.start ? `, ${fmtHour(+b.start)} to ${fmtHour(+b.end)}` : ''}${b.guests ? `, ${b.guests} guests` : ''}. ${cateringLine({ ...m, qd: b.quoteDetails })}${b.dj ? ', DJ' : ''}${b.type !== 'funeral' ? ', door staff' : ''}.`,
+    items: pr.items, total: pr.total, minSpend: pr.minSpend, deposit: b.type === 'funeral' ? 0 : RULES.adultDeposit, payNow: b.type === 'funeral' ? 0 : RULES.adultDeposit, payLater: pr.total, quoteNeeded: b.cater === 'quote' };
+}
+app.post('/api/agent/quote', needAgent, (req, res) => {
+  const b = req.body || {};
+  if (b.type !== 'kids' && !ADULT_TYPES[b.type]) return res.status(400).json({ error: 'Unknown type' });
+  res.json(agentQuote(b));
+});
+
+app.post('/api/agent/book', needAgent, (req, res) => {
+  const b = req.body || {};
+  if (b.agreedTerms !== true) return res.status(400).json({ error: 'The customer must agree to the terms first (agreedTerms: true)' });
+  if (b.type === 'funeral') return res.status(409).json({ error: 'Funerals are booked by the bar team: pass this to staff' });
+  if (b.type === 'kids') return bookHandler({ ...req, body: { ...b, confirm: true } }, res, { phone: true, src: 'aia', by: 'AIA' });
+  if (!ADULT_TYPES[b.type]) return res.status(400).json({ error: 'Unknown type' });
+  return bookAdultHandler({ ...req, body: { ...b, takenBy: 'AIA' } }, res, { src: 'aia' });
+});
+
+app.get('/api/agent/booking/:id', needAgent, async (req, res) => {
+  try {
+    const e = await calendar.get(clean(req.params.id, 200));
+    if (!e || !['kidsparty', 'adultparty'].includes(e.props?.type)) return res.json({ status: 'not_found', note: 'Not paid in time (hold expired) or cancelled' });
+    const p = e.props;
+    res.json({ status: p.state === 'hold' ? 'awaiting_payment' : 'confirmed', holdUntil: p.exp && p.state === 'hold' ? new Date(Number(p.exp)).toISOString() : null,
+      balance: p.bal === 'due' ? { amount: Number(p.total), dueBy: fmtMs(pDeadline(p)), link: p.plu || payLink(e.id) } : null, paidInFull: p.bal === 'paid' });
+  } catch (err) { res.status(502).json({ error: 'Could not read the calendar' }); }
+});
 
 // ---- Mock checkout page (test mode only) ----
 if (MOCK) {

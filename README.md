@@ -60,3 +60,12 @@ If any of the main settings are missing, the site still works and the booking bo
 - Every unpaid booking (website or phone) holds the date for 10 minutes (PARTY_HOLD_MINUTES). Every 30 seconds the server cancels the Stripe page of any hold that has run out and removes it, so the date goes live again. (Stripe's own minimum expiry is 30 minutes, so the server cancels the page itself.)
 - Adult birthday parties: 21st birthdays and over only (nothing for 13-20). They start at 7:30pm and finish by closing (11pm, midnight on Saturdays).
 - To do later: follow-up emails for people who reach payment but don't pay.
+
+## AIA booking connection (stage 1)
+Private API for AIA to answer Facebook/Instagram messages and take bookings. Header: `Authorization: Bearer <AGENT_API_KEY>` (set in Render).
+- GET /api/agent/info: business details, opening hours, prices, rules and terms text
+- GET /api/agent/availability?type=kids&month=YYYY-MM (or &date=YYYY-MM-DD); ?type=birthday|wedding|christmas|work|other&date=YYYY-MM-DD
+- POST /api/agent/quote: same fields as a booking, returns description, items, total, deposit, pay now / later
+- POST /api/agent/book: needs agreedTerms: true; kids {date,start,hours,child,age,guests,payFull} or adult {type,birthday,teenWarned,date,start,end,guests,cater,buffetFor,soup,dj,quoteDetails} plus firstName,lastName,email,mobile,notes. Returns the Stripe link, eventId and 10 minute hold. Funerals are refused (passed to staff).
+- GET /api/agent/booking/:eventId: awaiting_payment / confirmed / not_found, and any balance link
+Test: MOCK=1 PORT=3458 SITE_URL=http://localhost:3458 node server.js, then node test-agent.js
