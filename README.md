@@ -66,6 +66,7 @@ Private API for AIA to answer Facebook/Instagram messages and take bookings. Hea
 - GET /api/agent/info: business details, opening hours, prices, rules and terms text
 - GET /api/agent/availability?type=kids&month=YYYY-MM (or &date=YYYY-MM-DD); ?type=birthday|wedding|christmas|work|other&date=YYYY-MM-DD
 - POST /api/agent/quote: same fields as a booking, returns description, items, total, deposit, pay now / later
-- POST /api/agent/book: needs agreedTerms: true; kids {date,start,hours,child,age,guests,payFull} or adult {type,birthday,teenWarned,date,start,end,guests,cater,buffetFor,soup,dj,quoteDetails} plus firstName,lastName,email,mobile,notes. Returns the Stripe link, eventId and 10 minute hold. Funerals are refused (passed to staff).
+- POST /api/agent/book: KIDS PARTIES ONLY. Needs agreedTerms: true; {type:"kids",date,start,hours,child,age,guests,payFull,firstName,lastName,email,mobile,notes}. Returns the Stripe link, eventId and 10 minute hold.
+- POST /api/agent/enquiry: anything else (adult parties, funerals, functions, questions): {name,contact,mobile,email,what,date,guests,details,channel}. Emails the bar; AIA tells the customer someone will contact them shortly.
 - GET /api/agent/booking/:eventId: awaiting_payment / confirmed / not_found, and any balance link
 Test: MOCK=1 PORT=3458 SITE_URL=http://localhost:3458 node server.js, then node test-agent.js

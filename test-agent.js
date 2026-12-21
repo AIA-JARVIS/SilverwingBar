@@ -41,16 +41,15 @@ await fetch(B + '/mock-checkout/pay?session=' + kid.url.match(/session=([\w-]+)/
 r = await call('GET', '/api/agent/booking/' + kid.eventId);
 check(r.j.status === 'confirmed' && r.j.balance && r.j.balance.amount === 80, 'After paying: confirmed, £80 hire still to pay with its link');
 
-r = await call('POST', '/api/agent/book', { type: 'birthday', birthday: 17, date: kdate, start: 19.5, end: 23, guests: 40, cater: 'none', ...cust, agreedTerms: true });
-check(r.status === 400 && /21st/.test(r.j.error), '17th birthday refused');
-r = await call('POST', '/api/agent/book', { type: 'birthday', birthday: 40, teenWarned: true, date: kdate, start: 19.5, end: 23, guests: 40, cater: 'cold', buffetFor: 40, dj: true, ...cust, agreedTerms: true });
-check(r.status === 200 && r.j.amount === 200 && r.j.balance === 340 + 200 + 160, '40th birthday booked after the kids party (cold buffet 40 £340 + DJ + door staff = £700)');
-ev = (await get('/mock/events')).find(e => e.id === r.j.eventId);
-check(/13th to 20th birthday/.test(ev.description) && ev.props.src === 'aia', 'Birthday warning recorded on the booking');
+r = await call('POST', '/api/agent/book', { type: 'birthday', birthday: 40, date: kdate, start: 19.5, end: 23, guests: 40, cater: 'none', ...cust, agreedTerms: true });
+check(r.status === 409 && /enquiry/.test(r.j.error), 'AIA cannot book an adult birthday party');
 r = await call('POST', '/api/agent/book', { type: 'funeral', date: kdate, start: 9, end: 11, guests: 30, cater: 'none', ...cust, agreedTerms: true });
-check(r.status === 409, 'Funerals are passed to the bar team, not booked by AIA');
-r = await call('POST', '/api/agent/book', { type: 'kids', date: kdate, start: 16, hours: 2, age: 6, guests: 20, ...cust, agreedTerms: true });
-check(r.status === 409, 'Kids party after an adult party is refused');
+check(r.status === 409, 'AIA cannot book a funeral');
+r = await call('POST', '/api/agent/enquiry', { name: 'Sam Reid', contact: 'Facebook: Sam Reid', mobile: '07700 900111', what: '40th birthday party', date: '16 January', guests: 60, details: 'Wants hot buffet and DJ', channel: 'Facebook Messenger' });
+const mails = await get('/mock/emails');
+check(r.status === 200 && mails.some(m => /Please contact: 40th birthday party from Sam Reid/.test(m.subject) && /Wants hot buffet and DJ/.test(m.text)), 'Anything else is emailed to the bar to contact the customer');
+r = await call('POST', '/api/agent/book', { type: 'kids', date: kdate, start: 14, hours: 2, age: 6, guests: 20, ...cust, agreedTerms: true });
+check(r.status === 409, 'Kids party clashing with the 12-2pm one (2 hour gap) is refused');
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);

@@ -1168,7 +1168,7 @@ app.get('/api/agent/info', needAgent, (req, res) => res.json({
     dj: PRICES.dj, doorStaff: { price: PRICES.door, note: 'Compulsory for all adult parties except funerals' },
     birthday: { minBirthday: MIN_ADULT_BIRTHDAY, start: '7:30pm', finish: 'by closing (11pm, midnight on Saturdays)', teenTerm: TEEN_TERM },
     times: 'Any time the bar is open, finishing by closing (11pm, midnight on Saturdays)', balance: `Buffet, DJ and door staff paid online by link ${RULES.balanceDeadlineHours} hours before the party`, depositTerms: adultTerms(RULES.adultDeposit),
-    funerals: 'Funerals are not booked through messages: pass them to the bar team' },
+    booking: 'AIA does not book adult parties, funerals or functions: send an enquiry and tell the customer someone will contact them shortly' },
   sameDayRules: 'An adult party can follow a kids party (2 hour gap). No kids party can be booked after an adult party starts.',
 }));
 
@@ -1216,10 +1216,25 @@ app.post('/api/agent/quote', needAgent, (req, res) => {
 app.post('/api/agent/book', needAgent, (req, res) => {
   const b = req.body || {};
   if (b.agreedTerms !== true) return res.status(400).json({ error: 'The customer must agree to the terms first (agreedTerms: true)' });
-  if (b.type === 'funeral') return res.status(409).json({ error: 'Funerals are booked by the bar team: pass this to staff' });
-  if (b.type === 'kids') return bookHandler({ ...req, body: { ...b, confirm: true } }, res, { phone: true, src: 'aia', by: 'AIA' });
-  if (!ADULT_TYPES[b.type]) return res.status(400).json({ error: 'Unknown type' });
-  return bookAdultHandler({ ...req, body: { ...b, takenBy: 'AIA' } }, res, { src: 'aia' });
+  // AIA only books kids parties. Anything else is sent to the bar team as an enquiry (POST /api/agent/enquiry) and the customer is told someone will contact them shortly.
+  if (b.type !== 'kids') return res.status(409).json({ error: 'AIA only books kids parties. Send this as an enquiry (/api/agent/enquiry) and tell the customer someone will contact them shortly.' });
+  return bookHandler({ ...req, body: { ...b, confirm: true } }, res, { phone: true, src: 'aia', by: 'AIA' });
+});
+
+// Anything AIA can't book (adult parties, funerals, functions, questions it can't answer): email the bar team to contact the customer
+app.post('/api/agent/enquiry', needAgent, async (req, res) => {
+  const b = req.body || {};
+  const name = clean(b.name, 80), contact = clean(b.contact, 120), channel = clean(b.channel, 30) || 'Facebook/Instagram';
+  if (!name || !contact) return res.status(400).json({ error: 'Give the customer name and a way to contact them (mobile, email or their Facebook/Instagram name)' });
+  if (!emailReady()) return res.status(503).json({ error: 'Email not set up' });
+  try {
+    await sendEmail({ to: ENQUIRY_TO, subject: `Please contact: ${clean(b.what, 60) || 'enquiry'} from ${name} (${channel}, via AIA)`,
+      intro: `AIA spoke to this customer on ${channel} and told them someone will contact them shortly. Please get in touch.`,
+      rows: [['Name', name], ['Contact', contact], ['Mobile', clean(b.mobile, 30) || '-'], ['Email', clean(b.email, 120) || '-'], ['What they want', clean(b.what, 80) || '-'],
+        ['Date', clean(b.date, 40) || '-'], ['Guests', clean(String(b.guests ?? ''), 10) || '-'], ['Details', clean(b.details, 1500) || '-']],
+      replyTo: /@/.test(clean(b.email, 120)) ? clean(b.email, 120) : undefined });
+    res.json({ ok: true, told: 'Tell the customer someone from The Silverwing Bar will contact them shortly.' });
+  } catch (e) { console.error('Agent enquiry error', e.message); res.status(502).json({ error: 'Could not send' }); }
 });
 
 app.get('/api/agent/booking/:id', needAgent, async (req, res) => {
