@@ -32,3 +32,11 @@ If any of the main settings are missing, the site still works and the booking bo
 ## Running
 - `npm install` then `npm start`
 - Test mode with a pretend calendar and payments: `MOCK=1 npm start`, then `node test.js` (needs Playwright) runs a full booking test.
+
+## Paying for a kids party
+- Hire is £40 an hour (PARTY_PRICE_PER_HOUR). The £50 deposit (PARTY_DEPOSIT) is separate and returnable.
+- Customers pay the £50 deposit when booking, or "Pay in full now" (hire + deposit together).
+- Deposit-only bookings get an email with a link (pay-balance.html) to pay the hire online. Reminder emails go out on the Monday of the party week and again 24 hours before the deadline.
+- The hire must be paid 48 hours before the party (PARTY_BALANCE_DEADLINE_HOURS). If not, the calendar entry becomes "HIRE NOT PAID" and the bar is emailed to cancel it.
+- 24 hours after a party (PARTY_REFUND_AFTER_HOURS) the bar is emailed a reminder to refund the deposit in Stripe if there was no damage.
+- Calendar titles: "Surname Kids party - DEPOSIT PAID", then "- PAID IN FULL" or "- HIRE NOT PAID".

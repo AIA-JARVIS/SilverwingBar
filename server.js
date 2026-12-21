@@ -30,8 +30,10 @@ export const RULES = {
   maxHours: Number(env.PARTY_MAX_HOURS || 4),
   latestFinish: Number(env.PARTY_LATEST_FINISH || 18), // must be finished by 6pm, every day
   gapHours: Number(env.PARTY_GAP_HOURS || 2), // gap between one party finishing and the next starting
-  perHour: Number(env.PARTY_PRICE_PER_HOUR || 35), // £ per hour
-  deposit: Number(env.PARTY_DEPOSIT || 50), // £ deposit paid online
+  perHour: Number(env.PARTY_PRICE_PER_HOUR || 40), // £ per hour, paid online in the week of the party
+  deposit: Number(env.PARTY_DEPOSIT || 50), // £ returnable damage deposit paid online when booking
+  balanceDeadlineHours: Number(env.PARTY_BALANCE_DEADLINE_HOURS || 48), // hire must be paid this long before the party
+  refundAfterHours: Number(env.PARTY_REFUND_AFTER_HOURS || 24), // deposit returned this long after the party finishes
   minDaysAhead: Number(env.PARTY_MIN_DAYS_AHEAD || 7),
   maxDaysAhead: Number(env.PARTY_MAX_DAYS_AHEAD || 180),
   maxGuests: Number(env.PARTY_MAX_GUESTS || 120),
@@ -106,6 +108,7 @@ function googleCalendar() {
             start: e.start?.dateTime || e.start?.date, end: e.end?.dateTime || e.end?.date,
             allDay: !e.start?.dateTime, summary: e.summary || '',
             type: e.extendedProperties?.private?.type, state: e.extendedProperties?.private?.state, created: e.created,
+            props: e.extendedProperties?.private || {},
           });
         }
         pageToken = data.nextPageToken || '';
@@ -116,7 +119,7 @@ function googleCalendar() {
       try {
         const e = await call('GET', `${base}/events/${encodeURIComponent(id)}`);
         if (e.status === 'cancelled') return null;
-        return { id: e.id, state: e.extendedProperties?.private?.state };
+        return { id: e.id, state: e.extendedProperties?.private?.state, props: e.extendedProperties?.private || {}, summary: e.summary || '', description: e.description || '', start: e.start?.dateTime, end: e.end?.dateTime };
       } catch (err) { if (err.response?.status === 404 || err.response?.status === 410) return null; throw err; }
     },
     insert: ev => call('POST', `${base}/events`, ev),
@@ -139,12 +142,16 @@ function mockCalendar() {
     addOther(start, end, allDay = false, summary = 'Other event') { const id = crypto.randomUUID(); events.set(id, { id, start, end, allDay, summary, created: new Date().toISOString() }); return id; },
     async insert(ev) {
       const id = crypto.randomUUID();
-      events.set(id, { id, start: ev.start.dateTime, end: ev.end.dateTime, summary: ev.summary, description: ev.description, type: ev.extendedProperties?.private?.type, state: ev.extendedProperties?.private?.state, created: new Date().toISOString() });
+      const props = { ...(ev.extendedProperties?.private || {}) };
+      events.set(id, { id, start: ev.start.dateTime, end: ev.end.dateTime, summary: ev.summary, description: ev.description, type: props.type, state: props.state, props, created: new Date().toISOString() });
       return { id };
     },
     async patch(id, ev) {
       const e = events.get(id);
-      if (e) Object.assign(e, { summary: ev.summary ?? e.summary, description: ev.description ?? e.description, state: ev.extendedProperties?.private?.state ?? e.state });
+      if (e) {
+        const props = { ...(e.props || {}), ...(ev.extendedProperties?.private || {}) };
+        Object.assign(e, { summary: ev.summary ?? e.summary, description: ev.description ?? e.description, props, type: props.type, state: props.state });
+      }
       return e;
     },
     async remove(id) { events.delete(id); },
@@ -281,7 +288,7 @@ app.get('/api/config', (req, res) => {
     enabled: calendar.ready() && paymentsReady(),
     enquiries: emailReady(),
     mock: MOCK,
-    rules: { days: RULES.days, starts: RULES.starts, earliestStart: RULES.earliestStart, sundayEarliestStart: RULES.sundayEarliestStart, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
+    rules: { days: RULES.days, starts: RULES.starts, earliestStart: RULES.earliestStart, sundayEarliestStart: RULES.sundayEarliestStart, minHours: RULES.minHours, maxHours: RULES.maxHours, latestFinish: RULES.latestFinish, deposit: RULES.deposit, perHour: RULES.perHour, minDaysAhead: RULES.minDaysAhead, maxDaysAhead: RULES.maxDaysAhead, maxGuests: RULES.maxGuests },
     today: todayLondon(),
   });
 });
@@ -322,6 +329,7 @@ app.post('/api/book', async (req, res) => {
   if (!Number.isInteger(age) || age < 1 || age > 12) return res.status(400).json({ error: 'Kids parties are for birthdays up to the 12th birthday only.' });
   if (!Number.isInteger(guests) || guests < 1 || guests > RULES.maxGuests) return res.status(400).json({ error: `Please enter the number of guests (1 to ${RULES.maxGuests}).` });
   if (b.confirm !== true) return res.status(400).json({ error: 'Please tick the box to confirm this is a kids party.' });
+  const payFull = b.payFull === true;
 
   try {
     // Check again that the slot is still free right now
@@ -329,13 +337,13 @@ app.post('/api/book', async (req, res) => {
     if (!avail[date] || !(avail[date][start] >= hours)) return res.status(409).json({ error: 'Sorry, that time has just been taken. Please pick another.' });
 
     const total = hours * RULES.perHour;
-    const balance = Math.max(total - RULES.deposit, 0);
+    const balance = total; // the deposit is separate and returned after the party
     const details = [
       `Kids party booked online`,
       `Customer: ${name}`, `Phone: ${phone}`, `Email: ${email}`,
       `Child: ${child || '-'} (turning ${age})`, `Guests: ${guests}`,
       `Time: ${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`,
-      `Hire: £${total} (${hours} x £${RULES.perHour})`, `Deposit: £${RULES.deposit}`, `Balance due: £${balance}`,
+      `Hire: £${total} (${hours} x £${RULES.perHour}), paid online by ${fmtDeadline(date, start)}`, `Deposit: £${RULES.deposit} (returnable)`,
       `Notes: ${notes || '-'}`,
     ].join('\n');
 
@@ -362,11 +370,11 @@ app.post('/api/book', async (req, res) => {
       return res.status(409).json({ error: 'Sorry, that time has just been taken. Please pick another.' });
     }
 
-    const meta = { eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
+    const meta = { full: payFull ? '1' : '0', eventId: ev.id, date, start: String(start), hours: String(hours), firstName, lastName, name, phone, email, child, age: String(age), guests: String(guests), notes, total: String(total), balance: String(balance) };
     let url;
     if (MOCK) {
       const id = 'mock_' + crypto.randomUUID();
-      mockSessions.set(id, { id, metadata: meta, customer_email: email, status: 'open' });
+      mockSessions.set(id, { id, metadata: meta, customer_email: email, status: 'open', amount_total: (RULES.deposit + (payFull ? total : 0)) * 100 });
       url = `${SITE_URL}/mock-checkout?session=${id}`;
     } else {
       let session;
@@ -380,13 +388,16 @@ app.post('/api/book', async (req, res) => {
             currency: 'gbp',
             unit_amount: Math.round(RULES.deposit * 100),
             product_data: {
-              name: 'Kids party deposit - The Silverwing Bar',
-              description: `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}. The rest is paid on the day.`,
+              name: 'Kids party deposit (returnable) - The Silverwing Bar',
+              description: `${fmtDate(date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}. Refunded ${RULES.refundAfterHours} hours after the party if there is no damage and the party did not have to be stopped.`,
             },
           },
-        }],
+        }, ...(payFull ? [{
+          quantity: 1,
+          price_data: { currency: 'gbp', unit_amount: Math.round(total * 100), product_data: { name: 'Kids party hire - The Silverwing Bar', description: `${hours} hours` } },
+        }] : [])],
         metadata: meta,
-        payment_intent_data: { metadata: meta, description: `Kids party deposit ${date}` },
+        payment_intent_data: { metadata: meta, description: `Kids party ${payFull ? 'hire and deposit' : 'deposit'} ${date}` },
         expires_at: Math.floor(Date.now() / 1000) + RULES.holdMinutes * 60 + 60,
         success_url: `${SITE_URL}/booking-confirmed.html?session={CHECKOUT_SESSION_ID}`,
         cancel_url: `${SITE_URL}/api/book/cancel?session={CHECKOUT_SESSION_ID}`,
@@ -451,37 +462,202 @@ app.get('/api/book/cancel', async (req, res) => {
 async function handlePaymentEvent(type, session) {
   const m = session.metadata || {};
   if (!m.eventId) return;
+  if (m.kind === 'balance') {
+    if (type === 'checkout.session.completed' && session.payment_status === 'paid') return balancePaid(m.eventId, session);
+    return; // an unpaid balance page closing changes nothing
+  }
   if (type === 'checkout.session.completed' && session.payment_status === 'paid') {
     const current = await calendar.get(m.eventId);
     if (current && current.state === 'paid') return; // Stripe can send the same message twice: only act once
     const start = Number(m.start), hours = Number(m.hours);
     const email = m.email || session.customer_email || session.customer_details?.email || '';
     const ref = session.payment_intent || session.id;
+    const full = m.full === '1';
     const rows = [
       ['Name', m.name], ['Mobile', m.phone], ['Email', email],
       ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
       ['Child', `${m.child || '-'}${m.age ? ` (turning ${m.age})` : ''}`], ['Guests', m.guests],
-      ['Hire', `£${m.total}`], ['Deposit paid', `£${RULES.deposit}`], ['Balance due on the day', `£${m.balance}`],
+      ['Deposit paid', `£${RULES.deposit} (returnable)`],
+      full ? ['Hire paid', `£${m.total} (paid in full when booking)`] : ['Hire to pay', `£${m.total}, online by ${fmtDeadline(m.date, start)}`],
       ['Notes', m.notes], ['Payment reference', ref],
     ];
+    const props = { type: 'kidsparty', state: 'paid', session: session.id, bal: full ? 'paid' : 'due', full: full ? '1' : '0', pi: String(ref).slice(0, 100),
+      email: email.slice(0, 120), fn: (m.firstName || '').slice(0, 40), ln: (m.lastName || m.name || '').slice(0, 40),
+      date: m.date, start: String(start), hours: String(hours), total: String(m.total),
+      ...(!full && Date.now() >= reminderMs(m.date, start) ? { rem: '1' } : {}) }; // booked inside the party week: the confirmation email is the first reminder
     const event = {
-      summary: `${surname(m.lastName || m.name)} Kids party - DEPOSIT PAID`,
-      description: ['Kids party booked online - deposit PAID', ...rows.map(([k, v]) => `${k}: ${v || '-'}`)].join('\n'),
+      summary: `${surname(m.lastName || m.name)} Kids party - ${full ? 'PAID IN FULL' : 'DEPOSIT PAID'}`,
+      description: [full ? 'Kids party booked online - hire and deposit PAID IN FULL' : 'Kids party booked online - deposit PAID', ...rows.map(([k, v]) => `${k}: ${v || '-'}`)].join('\n'),
       status: 'confirmed',
-      extendedProperties: { private: { type: 'kidsparty', state: 'paid', session: session.id } },
+      extendedProperties: { private: props },
     };
-    if (current) await calendar.patch(m.eventId, event);
-    else await calendar.insert({ ...event, start: { dateTime: iso(m.date, start), timeZone: TZ }, end: { dateTime: iso(m.date, start + hours), timeZone: TZ } }); // hold was tidied away: put the booking back
+    let eventId = m.eventId;
+    if (current) await calendar.patch(eventId, event);
+    else eventId = (await calendar.insert({ ...event, start: { dateTime: iso(m.date, start), timeZone: TZ }, end: { dateTime: iso(m.date, start + hours), timeZone: TZ } })).id; // hold was tidied away: put the booking back
     try {
       await sendEmail({
         to: BOOKING_NOTIFY_TO,
         subject: `Kids party booked: ${surname(m.lastName || m.name)} - ${fmtDate(m.date)}`,
-        intro: 'A kids party has been booked online and the deposit has been paid.',
+        intro: full ? 'A kids party has been booked online and paid in full (hire plus the returnable deposit).' : 'A kids party has been booked online and the deposit has been paid. The customer has been emailed a link to pay the hire online.',
         rows, replyTo: email || undefined,
       });
     } catch (e) { console.error('Booking email error', e.message); } // the booking still stands if the email fails
+    if (email) {
+      try {
+        await sendEmail({
+          to: [email],
+          subject: `Your kids party is booked - ${fmtDate(m.date)}`,
+          intro: `Hi ${m.firstName || ''}, thank you for booking your party at The Silverwing Bar. ${full ? `Your party is paid in full: £${m.total} hire plus the £${RULES.deposit} returnable deposit.` : `Your £${RULES.deposit} deposit has been paid and your date is secured.`}`.replace('Hi ,', 'Hi,'),
+          rows: [
+            ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
+            ['Deposit paid', `£${RULES.deposit} (returnable)`],
+            ...(full ? [['Hire paid', `£${m.total}`]] : [
+              ['Hire to pay', `£${m.total}`],
+              ['Pay your hire', `In the week of your party, online here:\n${payLink(eventId)}`],
+              ['Payment deadline', `${fmtDeadline(m.date, start)}. If the hire is not paid by then, the party is cancelled and the deposit is kept.`],
+            ]),
+            ['Your deposit', `Your £${RULES.deposit} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`],
+            ['Please remember', 'Kids parties are for birthdays up to the 12th birthday only. The function suite bar is not open for children\'s parties: drinks can be bought in the main bar and brought through in plastic cups.'],
+          ],
+          replyTo: ENQUIRY_TO,
+        });
+      } catch (e) { console.error('Customer email error', e.message); }
+    }
   } else if (type === 'checkout.session.expired') {
+    const current = await calendar.get(m.eventId);
+    if (current && current.state === 'paid') return; // never remove a paid booking
     await calendar.remove(m.eventId);
+  }
+}
+
+// ---- Hire balance: paid online in the week of the party, at least 48 hours before ----
+const LINK_KEY = crypto.createHash('sha256').update('silverwing-balance:' + (env.LINK_SECRET || env.STRIPE_SECRET_KEY || 'mock')).digest();
+const linkToken = id => crypto.createHmac('sha256', LINK_KEY).update(String(id)).digest('hex').slice(0, 32);
+const payLink = id => `${SITE_URL}/pay-balance.html?b=${encodeURIComponent(id)}&t=${linkToken(id)}`;
+const tokenOk = (id, t) => typeof t === 'string' && t.length === 32 && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(linkToken(id)));
+const partyStartMs = (date, start) => new Date(iso(date, start)).getTime();
+const deadlineMs = (date, start) => partyStartMs(date, start) - RULES.balanceDeadlineHours * 3600000;
+function fmtDeadline(date, start) {
+  const d = new Date(deadlineMs(date, Number(start)));
+  const day = d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
+  const t = d.toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: TZ }).replace(':00', '').replace(' ', '');
+  return `${day} at ${t}`;
+}
+// Reminder goes out on the Monday of the party week (9am), or earlier if that leaves under 2 days before the deadline
+function reminderMs(date, start) {
+  const wd = weekday(date), monday = addDays(date, -((wd + 6) % 7));
+  return Math.min(partyStartMs(monday, 9), deadlineMs(date, start) - 2 * 86400000);
+}
+async function partyFor(id) {
+  const e = await calendar.get(id);
+  if (!e || e.props?.type !== 'kidsparty' || e.props?.state !== 'paid') return null;
+  return e;
+}
+let mockNow = null; // test mode only: pretend time set by /mock/tick
+const nowMs = () => (MOCK && mockNow) || Date.now();
+function balanceInfo(e) {
+  const p = e.props, start = Number(p.start), hours = Number(p.hours);
+  const status = p.bal === 'paid' ? 'paid' : nowMs() >= deadlineMs(p.date, start) ? 'closed' : 'due';
+  return { status, date: fmtDate(p.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, total: Number(p.total), deposit: RULES.deposit, deadline: fmtDeadline(p.date, start), refundAfterHours: RULES.refundAfterHours };
+}
+
+app.get('/api/balance', async (req, res) => {
+  const id = clean(req.query.b, 200);
+  if (!tokenOk(id, req.query.t)) return res.status(404).json({ error: 'Booking not found' });
+  try {
+    const e = await partyFor(id);
+    if (!e) return res.status(404).json({ error: 'Booking not found' });
+    res.json(balanceInfo(e));
+  } catch (err) { res.status(502).json({ error: 'Could not load your booking. Please call us on 0131 443 3599.' }); }
+});
+
+app.post('/api/balance/pay', async (req, res) => {
+  const id = clean(req.body?.b, 200);
+  if (!tokenOk(id, req.body?.t)) return res.status(404).json({ error: 'Booking not found' });
+  try {
+    const e = await partyFor(id);
+    if (!e) return res.status(404).json({ error: 'Booking not found' });
+    const info = balanceInfo(e), p = e.props;
+    if (info.status === 'paid') return res.status(409).json({ error: 'This has already been paid. Thank you!' });
+    if (info.status === 'closed') return res.status(409).json({ error: 'The deadline to pay has passed. Please call us on 0131 443 3599.' });
+    const meta = { kind: 'balance', eventId: id, date: p.date, total: String(info.total) };
+    const back = payLink(id);
+    if (MOCK) {
+      const sid = 'mock_' + crypto.randomUUID();
+      mockSessions.set(sid, { id: sid, metadata: meta, customer_email: p.email, status: 'open', amount_total: info.total * 100, success: back + '&paid=1' });
+      return res.json({ url: `${SITE_URL}/mock-checkout?session=${sid}` });
+    }
+    const session = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      customer_email: p.email || undefined,
+      line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: Math.round(info.total * 100), product_data: { name: 'Kids party hire - The Silverwing Bar', description: `${info.date}, ${info.time} (${info.hours} hours)` } } }],
+      metadata: meta,
+      payment_intent_data: { metadata: meta, description: `Kids party hire ${p.date}` },
+      success_url: back + '&paid=1',
+      cancel_url: back,
+    });
+    res.json({ url: session.url });
+  } catch (err) {
+    console.error('Balance pay error', err.message);
+    res.status(502).json({ error: 'Something went wrong. Please call us on 0131 443 3599.' });
+  }
+});
+
+async function balancePaid(id, session) {
+  const e = await calendar.get(id);
+  if (!e || e.props?.bal === 'paid') return;
+  const p = e.props, name = surname(p.ln), ref = session.payment_intent || session.id;
+  const amount = (session.amount_total || Number(p.total) * 100) / 100;
+  await calendar.patch(id, {
+    summary: `${name} Kids party - PAID IN FULL`,
+    description: `${e.description || ''}\n\nHire PAID online: £${amount} (reference ${ref})`,
+    extendedProperties: { private: { ...p, bal: 'paid' } },
+  });
+  try {
+    await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Kids party hire paid: ${name} - ${fmtDate(p.date)}`, intro: 'The hire for this kids party has been paid online.',
+      rows: [['Name', `${p.fn} ${p.ln}`], ['Date', fmtDate(p.date)], ['Time', `${fmtHour(+p.start)} to ${fmtHour(+p.start + +p.hours)}`], ['Hire paid', `£${amount}`], ['Payment reference', ref]], replyTo: p.email || undefined });
+    if (p.email) await sendEmail({ to: [p.email], subject: `Party hire paid - ${fmtDate(p.date)}`, intro: `Thank you${p.fn ? ', ' + p.fn : ''}. Your party hire has been paid in full. We look forward to seeing you!`,
+      rows: [['Date', fmtDate(p.date)], ['Time', `${fmtHour(+p.start)} to ${fmtHour(+p.start + +p.hours)}`], ['Hire paid', `£${amount}`], ['Your deposit', `Your £${RULES.deposit} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`]], replyTo: ENQUIRY_TO });
+  } catch (err) { console.error('Balance email error', err.message); }
+}
+
+// Every 30 minutes: remind customers in the party week, flag unpaid parties at the deadline, and remind the bar to refund deposits
+async function checkParties(now = Date.now()) {
+  if (!calendar.ready()) return;
+  const today = londonDate(new Date(now));
+  const events = await calendar.events(iso(addDays(today, -4), 0), iso(addDays(today, 22), 0));
+  for (const e of events) {
+    const p = e.props || {};
+    if (p.type !== 'kidsparty' || p.state !== 'paid' || !p.date) continue;
+    const start = Number(p.start), hours = Number(p.hours), name = surname(p.ln), when = `${fmtDate(p.date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}`;
+    try {
+      if (p.bal === 'due' && !p.rem && now >= reminderMs(p.date, start) && now < deadlineMs(p.date, start) && p.email) {
+        await sendEmail({ to: [p.email], subject: `Please pay your party hire by ${fmtDeadline(p.date, start)}`,
+          intro: `Hi${p.fn ? ' ' + p.fn : ''}, your party at The Silverwing Bar is coming up. Please pay the £${p.total} hire online by ${fmtDeadline(p.date, start)}. If it is not paid by then, the party is cancelled and the £${RULES.deposit} deposit is kept.`,
+          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay here', payLink(e.id)]], replyTo: ENQUIRY_TO });
+        const late = now >= deadlineMs(p.date, start) - 24 * 3600000; // already inside the final day: this counts as the final reminder too
+        await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', ...(late ? { rem2: '1' } : {}) } } }); p.rem = '1'; if (late) p.rem2 = '1';
+      }
+      if (p.bal === 'due' && !p.rem2 && now >= deadlineMs(p.date, start) - 24 * 3600000 && now < deadlineMs(p.date, start) && p.email) {
+        await sendEmail({ to: [p.email], subject: `Final reminder: party hire due by ${fmtDeadline(p.date, start)}`,
+          intro: `Hi${p.fn ? ' ' + p.fn : ''}, this is a final reminder that the £${p.total} hire for your party at The Silverwing Bar has not been paid yet. It must be paid by ${fmtDeadline(p.date, start)}, or the party is cancelled and the £${RULES.deposit} deposit is kept.`,
+          rows: [['Party', when], ['Hire to pay', `£${p.total}`], ['Pay here', payLink(e.id)]], replyTo: ENQUIRY_TO });
+        await calendar.patch(e.id, { extendedProperties: { private: { ...p, rem: '1', rem2: '1' } } }); p.rem = '1'; p.rem2 = '1';
+      }
+      if (p.bal === 'due' && !p.flag && now >= deadlineMs(p.date, start)) {
+        await calendar.patch(e.id, { summary: `${name} Kids party - HIRE NOT PAID`, extendedProperties: { private: { ...p, flag: '1' } } }); p.flag = '1';
+        await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Hire NOT paid: ${name} kids party - ${fmtDate(p.date)}`,
+          intro: `The £${p.total} hire for this kids party was not paid by the deadline (${fmtDeadline(p.date, start)}). Under the booking terms the party is cancelled and the £${RULES.deposit} deposit is kept. Please contact the customer, and delete the party from the calendar if it is cancelled.`,
+          rows: [['Name', `${p.fn} ${p.ln}`], ['Email', p.email], ['Party', when]], replyTo: p.email || undefined });
+      }
+      const refundAt = partyStartMs(p.date, start + hours) + RULES.refundAfterHours * 3600000;
+      if (!p.refrem && p.bal === 'paid' && now >= refundAt) {
+        await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Deposit refund due: ${name} kids party - ${fmtDate(p.date)}`,
+          intro: `It is now ${RULES.refundAfterHours} hours since this party finished. If there was no damage and the party did not have to be stopped, refund the £${RULES.deposit} deposit in Stripe: open Transactions, find the payment reference below, click Refund${p.full === '1' ? `, and change the amount to £${RULES.deposit} (this payment also included the hire)` : ''}.`,
+          rows: [['Name', `${p.fn} ${p.ln}`], ['Party', when], ['Deposit payment reference', p.pi]], replyTo: p.email || undefined });
+        await calendar.patch(e.id, { extendedProperties: { private: { ...p, refrem: '1' } } }); p.refrem = '1';
+      }
+    } catch (err) { console.error('Party check error', e.id, err.message); }
   }
 }
 
@@ -493,8 +669,8 @@ if (MOCK) {
     res.type('html').send(`<!DOCTYPE html><meta name=viewport content="width=device-width"><title>Test payment</title>
 <body style="font:16px system-ui;max-width:480px;margin:40px auto;padding:0 16px">
 <h1>Test payment page</h1><p>This stands in for the Stripe card payment page. No money moves.</p>
-<p><b>£${RULES.deposit} deposit</b> for ${fmtDate(s.metadata.date)}</p>
-<form method=post action="/mock-checkout/pay?session=${s.id}"><button id=pay style="font-size:18px;padding:12px 20px">Pay £${RULES.deposit}</button></form>
+<p><b>£${s.amount_total / 100} ${s.metadata.kind === 'balance' ? 'hire' : 'deposit'}</b> for ${fmtDate(s.metadata.date)}</p>
+<form method=post action="/mock-checkout/pay?session=${s.id}"><button id=pay style="font-size:18px;padding:12px 20px">Pay £${s.amount_total / 100}</button></form>
 <p><a id=back href="/api/book/cancel?session=${s.id}">Back to the website</a></p></body>`);
   });
   app.post('/mock-checkout/pay', async (req, res) => {
@@ -502,7 +678,7 @@ if (MOCK) {
     if (!s || s.status !== 'open') return res.status(400).send('Session not open');
     s.status = 'complete'; s.payment_status = 'paid'; s.payment_intent = 'pi_mock_' + s.id.slice(5, 13);
     await handlePaymentEvent('checkout.session.completed', s);
-    res.redirect(`/booking-confirmed.html?session=${s.id}`);
+    res.redirect(s.success || `/booking-confirmed.html?session=${s.id}`);
   });
   app.post('/mock-checkout/expire', async (req, res) => {
     const s = mockSessions.get(String(req.query.session));
@@ -511,6 +687,8 @@ if (MOCK) {
   });
   app.get('/mock/events', (req, res) => res.json([...calendar.store.values()]));
   app.get('/mock/emails', (req, res) => res.json(mockEmails));
+  app.post('/mock/tick', express.json(), async (req, res) => { mockNow = new Date(req.body.now).getTime(); await checkParties(mockNow); res.json({ ok: true }); });
+  app.get('/mock/paylink', (req, res) => res.json({ url: payLink(String(req.query.id)) }));
   app.post('/mock/other', express.json(), (req, res) => res.json({ id: calendar.addOther(req.body.start, req.body.end, !!req.body.allDay, req.body.summary) }));
 }
 
@@ -523,7 +701,8 @@ app.get('/api/booking', async (req, res) => {
     else if (id.startsWith('cs_')) s = await stripe.checkout.sessions.retrieve(id);
     if (!s || s.payment_status !== 'paid') return res.status(404).json({ error: 'Booking not found' });
     const m = s.metadata, start = Number(m.start), hours = Number(m.hours);
-    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, child: m.child, guests: m.guests, deposit: RULES.deposit, email: s.customer_email || s.customer_details?.email });
+    const ev = m.eventId ? await calendar.get(m.eventId).catch(() => null) : null;
+    res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, child: m.child, guests: m.guests, deposit: RULES.deposit, total: Number(m.total), full: m.full === '1', deadline: fmtDeadline(m.date, start), refundAfterHours: RULES.refundAfterHours, payLink: ev ? payLink(m.eventId) : null, email: s.customer_email || s.customer_details?.email });
   } catch (e) { res.status(404).json({ error: 'Booking not found' }); }
 });
 
@@ -536,5 +715,6 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   app.listen(PORT, () => console.log(`Silverwing site on ${SITE_URL}${MOCK ? ' (TEST MODE: pretend calendar and payments)' : ''}`));
+  if (!MOCK) { setTimeout(() => checkParties().catch(e => console.error('Party check', e.message)), 60000); setInterval(() => checkParties().catch(e => console.error('Party check', e.message)), 30 * 60000); }
 }
 export { app, availability, calendar, iso, addDays, todayLondon };

@@ -296,6 +296,7 @@ form .btn{grid-column:1/-1;justify-self:start}
 .key i{display:inline-block;width:14px;height:14px;border-radius:4px;background:var(--brass);vertical-align:-2px;margin-right:6px}
 .slots,.hrs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 4px}
 .slot.sel,.hrs button.sel{background:var(--green);color:#fff;border-color:var(--green)}
+.paybtns{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}.paybtns .btn{flex:1 1 200px;justify-content:center}
 .slot:disabled,.hrs button:disabled{opacity:.35;cursor:not-allowed}
 .stage{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .stage h4{font:700 17px Lato,sans-serif;margin:0 0 6px}
@@ -316,13 +317,13 @@ form .btn{grid-column:1/-1;justify-self:start}
     <div>
       <h2>Kids parties</h2>
       <p>Book your child's party online. Pick a free date, choose your times and secure it with a deposit.</p>
-      <div class="price"><div><b>£50</b>deposit to secure your date</div></div>
-      <ol class="steps"><li>Choose a free date and start time</li><li>Pick how many hours you need</li><li>Fill in your details and pay the £50 deposit by card</li><li>The rest of the hire is paid on the day</li></ol>
+      <div class="price"><div><b>£50</b>returnable deposit to secure your date</div></div>
+      <ol class="steps"><li>Choose a free date and start time</li><li>Pick how many hours you need</li><li>Fill in your details and pay the £50 deposit by card, or pay in full now</li><li>The hire is paid online in the week of your party, at least 48 hours before it starts</li><li>Your deposit is refunded 24 hours after the party, as long as there is no damage and the party did not have to be stopped</li></ol>
       <p style="margin-top:18px">Booking something other than a kids party? Choose <b>Something else</b> in the booking box and send us an enquiry. No deposit is taken.</p>
     </div>
     <div class="bk-box" id="kbox">
       <h3>Book a kids party</h3>
-      <div class="warn" role="note"><p><b>Kids parties only, up to the 12th birthday.</b> If a booking turns out not to be a kids party, we will not open the venue, or you will be asked to leave the venue, and you will lose your deposit.</p><p><b>The bar in the function suite will not be open for children's parties.</b> Drinks can be bought in the main bar and brought through in plastic cups.</p></div>
+      <div class="warn" role="note"><p><b>Kids parties only, up to the 12th birthday.</b> If a booking turns out not to be a kids party, we will not open the venue, or you will be asked to leave the venue, and you will lose your deposit.</p><p><b>The bar in the function suite will not be open for children's parties.</b> Drinks can be bought in the main bar and brought through in plastic cups.</p><p><b>Paying for your party.</b> The £50 deposit is returned 24 hours after your party finishes, as long as there is no damage and the party did not have to be stopped for any reason. The hire is paid online in the week of your party. If it is not paid at least 48 hours before the party, the party is cancelled and the deposit is kept.</p></div>
       <p class="qlabel">What are you booking?</p>
       <div class="choice" role="radiogroup" aria-label="What are you booking?">
         <button type="button" role="radio" aria-checked="true" id="cKids">Kids party<small>up to 12th birthday</small></button>
@@ -352,8 +353,8 @@ form .btn{grid-column:1/-1;justify-self:start}
           <label>Age they're turning<select id="k-age" required><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
           <label class="full">Number of guests (adults and children)<input id="k-guests" type="number" min="1" inputmode="numeric" required></label>
           <label class="full">Anything else? (catering, theme, etc.)<textarea id="k-notes"></textarea></label>
-          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this is a party for a child's birthday, up to their 12th birthday. I understand that if it is not a kids party, the venue will not be opened, or we will be asked to leave, and the £50 deposit will be kept. I understand the function suite bar will not be open, and drinks can be bought in the main bar and brought through in plastic cups.</label>
-          <button class="btn bk" type="submit" id="kPay" style="margin-top:4px">Pay £50 deposit</button>
+          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this is a party for a child's birthday, up to their 12th birthday. I understand that if it is not a kids party, the venue will not be opened, or we will be asked to leave, and the £50 deposit will be kept. I understand the function suite bar will not be open, and drinks can be bought in the main bar and brought through in plastic cups. I understand the hire must be paid at least 48 hours before the party or the party is cancelled and the deposit kept, and that the deposit is refunded 24 hours after the party only if there is no damage and the party did not have to be stopped.</label>
+          <div class="full paybtns"><button class="btn bk" type="submit" id="kPay">Pay £50 deposit</button><button class="btn bk" type="submit" id="kPayFull">Pay in full now</button></div>
           <p class="err full" id="kErr" role="alert"></p>
         </form>
       </div>
@@ -666,8 +667,9 @@ function kPickHours(n){
   K.hours=n;const r=K.cfg.rules;
   document.querySelectorAll('#kHours button').forEach(b=>b.classList.toggle('sel',+b.dataset.h===n));
   $('kSum').hidden=false;
-  $('kSum').innerHTML=`<span>${longDate(K.date)}, ${fh(K.start)} to ${fh(K.start+n)}</span><span>${n} hours</span><span>Pay now: <b>£${r.deposit} deposit</b> · The rest is paid on the day</span>`;
-  $('kForm').hidden=false;$('kPay').textContent=`Pay £${r.deposit} deposit`;
+  const hire=n*r.perHour;
+  $('kSum').innerHTML=`<span>${longDate(K.date)}, ${fh(K.start)} to ${fh(K.start+n)} (${n} hours)</span><span>Party hire: <b>£${hire}</b> · Returnable deposit: <b>£${r.deposit}</b></span><span>Pay the £${r.deposit} deposit now and the hire in the week of your party, or pay it all now (£${hire+r.deposit}).</span>`;
+  $('kForm').hidden=false;K.labels={kPay:`Pay £${r.deposit} deposit`,kPayFull:`Pay in full now: £${hire+r.deposit}`};$('kPay').textContent=K.labels.kPay;$('kPayFull').textContent=K.labels.kPayFull;
 }
 if($('kbox')){
   $('kGrid').addEventListener('click',e=>{const b=e.target.closest('[data-d]');if(b)kPickDate(b.dataset.d)});
@@ -679,10 +681,11 @@ if($('kbox')){
     const v=id=>$(id).value.trim(), err=$('kErr');err.textContent='';
     if(!v('k-first')||!v('k-last')||!v('k-email')||!v('k-mobile')||!v('k-age')||!v('k-guests')){err.textContent='Please fill in your first and last name, email, mobile, the age they are turning and the number of guests.';return}
     if(!$('k-confirm').checked){err.textContent='Please tick the box to confirm this is a kids party.';return}
-    const btn=$('kPay');btn.disabled=true;btn.textContent='Taking you to payment…';
-    const reset=()=>{btn.disabled=false;btn.textContent=`Pay £${K.cfg.rules.deposit} deposit`};
+    const full=e.submitter&&e.submitter.id==='kPayFull', btn=full?$('kPayFull'):$('kPay');
+    $('kPay').disabled=$('kPayFull').disabled=true;btn.textContent='Taking you to payment…';
+    const reset=()=>{$('kPay').disabled=$('kPayFull').disabled=false;$('kPay').textContent=K.labels.kPay;$('kPayFull').textContent=K.labels.kPayFull};
     try{
-      const r=await fetch('/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:K.date,start:K.start,hours:K.hours,firstName:v('k-first'),lastName:v('k-last'),email:v('k-email'),mobile:v('k-mobile'),child:v('k-child'),age:+v('k-age'),guests:+v('k-guests'),notes:v('k-notes'),confirm:true})});
+      const r=await fetch('/api/book',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({date:K.date,start:K.start,hours:K.hours,firstName:v('k-first'),lastName:v('k-last'),email:v('k-email'),mobile:v('k-mobile'),child:v('k-child'),age:+v('k-age'),guests:+v('k-guests'),notes:v('k-notes'),confirm:true,payFull:full})});
       const j=await r.json();
       if(!r.ok){err.textContent=j.error||'Something went wrong.';if(r.status===409){delete K.cache[K.date.slice(0,7)];K.date=null;$('kTime').hidden=true;$('kForm').hidden=true;kMonth()}reset();return}
       location.href=j.url;

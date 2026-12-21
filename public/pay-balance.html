@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Pay your party hire | The Silverwing Bar</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Lato:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#173a2b;color:#fff;font:17px/1.6 Lato,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px 16px}
+main{background:#fff;color:#18211c;border-radius:18px;border:3px solid #c9a04a;max-width:560px;width:100%;padding:clamp(22px,5vw,40px)}
+h1{font:700 clamp(28px,6vw,40px)/1.1 "Playfair Display",Georgia,serif;color:#a87d1c;margin:0 0 12px}
+.sum{background:#173a2b;color:#fff;border-radius:12px;padding:16px 18px;display:grid;gap:4px;margin:18px 0}
+.sum b{color:#c9a04a}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:10px;border:0;background:#c9a04a;color:#173a2b;font:700 18px Lato,system-ui,sans-serif;text-decoration:none;cursor:pointer}
+.btn:disabled{opacity:.6;cursor:wait}
+.err{color:#a3271b;font-weight:700}
+.small{font-size:15px;color:#4a564f}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="h">Pay your party hire</h1>
+  <p id="msg">Loading your booking…</p>
+  <div class="sum" id="sum" hidden></div>
+  <p id="act" hidden><button class="btn" id="pay" type="button"></button></p>
+  <p class="err" id="err" hidden></p>
+  <p class="small" id="terms" hidden></p>
+  <p class="small">Questions? Call us on <b>0131 443 3599</b> or message us on Facebook.</p>
+  <p><a class="btn" href="/" style="background:#173a2b;color:#fff">Back to The Silverwing Bar</a></p>
+</main>
+<script>
+{
+const q=new URLSearchParams(location.search), b=q.get('b'), t=q.get('t'), justPaid=q.get('paid')==='1';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+let tries=0;
+async function load(){
+  const r=await fetch(`/api/balance?b=${encodeURIComponent(b||'')}&t=${encodeURIComponent(t||'')}`).catch(()=>null);
+  if(!r||!r.ok){$('msg').textContent='Sorry, we could not find this booking. Please call us on 0131 443 3599.';return}
+  const x=await r.json();
+  $('sum').hidden=false;
+  $('sum').innerHTML=`<span><b>${esc(x.date)}</b></span><span>${esc(x.time)} (${esc(x.hours)} hours)</span><span>Party hire: <b>£${esc(x.total)}</b></span>`;
+  $('terms').hidden=false;
+  $('terms').textContent=`Your £${x.deposit} deposit is refunded ${x.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`;
+  if(x.status==='paid'){$('h').textContent='Hire paid. Thank you!';$('msg').textContent='Your party hire has been paid in full. We look forward to seeing you!';$('act').hidden=true;return}
+  if(justPaid&&tries<8){tries++;$('msg').textContent='Confirming your payment…';return setTimeout(load,2000)}
+  if(x.status==='closed'){$('msg').textContent=`The deadline to pay was ${x.deadline}. Please call us on 0131 443 3599.`;return}
+  $('msg').innerHTML=`Please pay your party hire in the week of your party. It must be paid by <b>${esc(x.deadline)}</b>. If it is not paid by then, the party is cancelled and the deposit is kept.`;
+  $('pay').textContent=`Pay £${x.total} now`;$('act').hidden=false;
+}
+$('pay').addEventListener('click',async()=>{
+  const btn=$('pay');btn.disabled=true;const label=btn.textContent;btn.textContent='Taking you to payment…';$('err').hidden=true;
+  try{const r=await fetch('/api/balance/pay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({b,t})});const j=await r.json();
+    if(r.ok&&j.url){location.href=j.url;return}throw new Error(j.error||'Something went wrong. Please call us on 0131 443 3599.')}
+  catch(e){$('err').textContent=e.message;$('err').hidden=false;btn.disabled=false;btn.textContent=label}
+});
+load();
+}
+</script>
+</body>
+</html>

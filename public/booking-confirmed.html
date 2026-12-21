@@ -17,10 +17,11 @@ a.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;bord
 <body>
 <main>
   <h1>Your party is booked!</h1>
-  <p id="msg">Thank you. Your deposit has been paid and your date is secured.</p>
+  <p id="msg">Thank you. Your payment has gone through and your date is secured.</p>
   <div class="sum" id="sum" hidden></div>
+  <p id="terms" hidden></p>
   <p><b>Please remember:</b> the function suite bar is not open for children's parties. Drinks can be bought in the main bar and brought through in plastic cups.</p>
-  <p>A receipt has been emailed to you. If you need to change anything, call us on <b>0131 443 3599</b> or message us on Facebook.</p>
+  <p>A confirmation and receipt have been emailed to you. If you need to change anything, call us on <b>0131 443 3599</b> or message us on Facebook.</p>
   <p><a class="btn" href="/">Back to The Silverwing Bar</a></p>
 </main>
 <script>
@@ -30,7 +31,11 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&
 if(id)fetch('/api/booking?session='+encodeURIComponent(id)).then(r=>r.ok?r.json():null).then(b=>{
   if(!b)return;
   const el=document.getElementById('sum');el.hidden=false;
-  el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> · The rest is paid on the day</span>`;
+  el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> (returnable)</span>`+
+    (b.full?`<span>Hire paid: <b>£${esc(b.total)}</b> · Paid in full</span>`:`<span>Hire to pay: <b>£${esc(b.total)}</b>, in the week of your party</span>`);
+  const t=document.getElementById('terms');t.hidden=false;
+  t.innerHTML=(b.full?'':`<b>Paying the hire:</b> please pay the £${esc(b.total)} hire in the week of your party. It must be paid by <b>${esc(b.deadline)}</b>, or the party is cancelled and the deposit is kept. We'll email you a reminder with the payment link.${b.payLink?` <a href="${esc(b.payLink)}">Pay your hire here</a>.`:''}<br><br>`)+
+    `<b>Your deposit:</b> the £${esc(b.deposit)} deposit is refunded ${esc(b.refundAfterHours)} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`;
 }).catch(()=>{});
 }
 </script>

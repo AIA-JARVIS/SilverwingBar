@@ -103,6 +103,61 @@ await pg.click('#enq button[type=submit]'); await pg.waitForTimeout(500);
 check((await pg.textContent('#done')).includes('has been sent'), 'Function suite enquiry shows as sent');
 check((await emails()).some(m => m.subject.startsWith('Function suite enquiry: Jo Bloggs')), 'Function suite enquiry emailed to the bar');
 
+// 10. Payments: customer confirmation, paying the hire, reminders, deadline and deposit refund reminder
+const smith = (await events()).find(e => e.summary === 'Smith Kids party - DEPOSIT PAID');
+const cust = (await emails()).find(m => m.subject.startsWith('Your kids party is booked') && m.to.includes('sarah@example.com'));
+check(cust && /Hire to pay: £80/.test(cust.text) && /pay-balance\.html\?b=/.test(cust.text) && /refunded 24 hours after/.test(cust.text) && /cancelled and the deposit is kept/.test(cust.text), 'Customer emailed: £80 hire for 2 hours, pay link, deadline and deposit terms');
+const link = (await get('/mock/paylink?id=' + smith.id)).url;
+await pg.goto(link); await pg.waitForSelector('#pay:visible');
+check((await pg.textContent('#sum')).includes('£80') && (await pg.textContent('#msg')).includes('48') === false && (await pg.textContent('#msg')).includes('must be paid by'), 'Pay page shows £80 and the deadline');
+r = await fetch(B + '/api/balance?b=' + smith.id + '&t=00000000000000000000000000000000');
+check(r.status === 404, 'Pay page refuses a wrong link');
+await pg.click('#pay'); await pg.waitForURL(/mock-checkout/);
+check((await pg.textContent('body')).includes('£80 hire'), 'Stripe page charges the £80 hire');
+await pg.click('#pay'); await pg.waitForURL(/pay-balance/); await pg.waitForFunction(() => document.querySelector('#h').textContent.includes('Thank you'));
+check((await events()).some(e => e.id === smith.id && e.summary === 'Smith Kids party - PAID IN FULL'), 'After paying the hire the calendar shows "Smith Kids party - PAID IN FULL"');
+check((await emails()).some(m => m.subject.startsWith('Kids party hire paid: Smith')) && (await emails()).some(m => m.subject.startsWith('Party hire paid') && m.to.includes('sarah@example.com')), 'Hire paid: bar and customer both emailed');
+
+// Pay in full from the start
+await openBooking();
+await pg.click(`[data-d="${d4}"]`); await pg.click('#kStarts [data-s="16"]'); await pg.click('#kHours [data-h="2"]');
+check((await pg.textContent('#kPayFull')).includes('£130'), '"Pay in full now" button shows £130 (£80 hire + £50 deposit)');
+await fillKids('Mia', 'Patel'); await pg.check('#k-confirm'); await pg.click('#kPayFull'); await pg.waitForURL(/mock-checkout/);
+check((await pg.textContent('body')).includes('£130'), 'Stripe page charges £130');
+await pg.click('#pay'); await pg.waitForURL(/booking-confirmed/); await pg.waitForSelector('#sum:not([hidden])');
+check((await events()).some(e => e.summary === 'Patel Kids party - PAID IN FULL'), 'Paid in full booking shows "Patel Kids party - PAID IN FULL"');
+check((await pg.textContent('#sum')).includes('Paid in full'), 'Confirmation page says paid in full');
+
+// Deposit-only booking to test reminders
+await openBooking();
+const d6 = (await pg.$$eval('#kGrid .day7.ok', els => els.map(e => e.dataset.d))).find(x => ![d1, d4, d5].includes(x) && x > new Date(new Date(d1).getTime() + 8 * 86400000).toISOString().slice(0, 10));
+await pg.click(`[data-d="${d6}"]`); await pg.click('#kStarts [data-s="14"]'); await pg.click('#kHours [data-h="3"]');
+await fillKids('Zoe', 'Grant'); await pg.check('#k-confirm'); await pg.click('#kPay'); await pg.waitForURL(/mock-checkout/);
+await pg.click('#pay'); await pg.waitForURL(/booking-confirmed/); await pg.waitForSelector('#terms:not([hidden])');
+check((await pg.textContent('#sum')).includes('£120') && (await pg.textContent('#terms')).includes('must be paid by'), 'Confirmation page shows £120 hire for 3 hours and the deadline');
+const tick = now => post('/mock/tick', { now });
+const zoeMails = async () => (await emails()).filter(m => m.to.includes('zoe@example.com'));
+const partyStart = new Date(`${d6}T14:00:00Z`).getTime(); // winter: UK time = UTC
+const smithEnd = new Date(`${d1}T14:00:00Z`).getTime();
+await tick(new Date(smithEnd + 20 * 3600000).toISOString());
+check(!(await emails()).some(m => m.subject.startsWith('Deposit refund due: Smith')), 'No refund reminder before 24 hours');
+await tick(new Date(smithEnd + 25 * 3600000).toISOString());
+check((await emails()).some(m => m.subject.startsWith('Deposit refund due: Smith')), 'Bar reminded to refund the deposit 24 hours after the party');
+await tick(new Date(partyStart - 10 * 86400000).toISOString());
+check(!(await zoeMails()).some(m => /Please pay/.test(m.subject)), 'No reminder before the party week');
+await tick(new Date(partyStart - 90 * 3600000).toISOString());
+check((await zoeMails()).some(m => /^Please pay your party hire/.test(m.subject) && /£120/.test(m.text) && /pay-balance/.test(m.text)), 'Reminder email with payment link sent in the party week');
+await tick(new Date(partyStart - 90 * 3600000).toISOString());
+check((await zoeMails()).filter(m => /^Please pay/.test(m.subject)).length === 1, 'Reminder is only sent once');
+await tick(new Date(partyStart - 50 * 3600000).toISOString());
+check((await zoeMails()).some(m => /^Final reminder/.test(m.subject)), 'Final reminder sent the day before the deadline');
+await tick(new Date(partyStart - 47 * 3600000).toISOString());
+check((await events()).some(e => e.summary === 'Grant Kids party - HIRE NOT PAID') && (await emails()).some(m => m.subject.startsWith('Hire NOT paid: Grant')), 'Unpaid at the deadline: calendar flagged and bar emailed');
+const zoe = (await events()).find(e => e.summary.startsWith('Grant'));
+const zl = (await get('/mock/paylink?id=' + zoe.id)).url;
+r = await post('/api/balance/pay', { b: zoe.id, t: new URL(zl).searchParams.get('t') });
+check(r.status === 409, 'Hire can no longer be paid after the deadline');
+
 // 9. Phone layout
 await pg.setViewportSize({ width: 390, height: 900 }); await openBooking();
 await pg.locator('#kbox').screenshot({ path: '/tmp/k-phone.png' });
