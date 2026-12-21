@@ -459,7 +459,8 @@ app.get('/api/book/cancel', async (req, res) => {
   res.redirect('/#kids-parties');
 });
 
-async function handlePaymentEvent(type, session) {
+// sample = { to, prefix }: send the booking emails to one address with made-up details, without touching the calendar
+async function handlePaymentEvent(type, session, sample = null) {
   const m = session.metadata || {};
   if (!m.eventId) return;
   if (m.kind === 'balance') {
@@ -467,7 +468,7 @@ async function handlePaymentEvent(type, session) {
     return; // an unpaid balance page closing changes nothing
   }
   if (type === 'checkout.session.completed' && session.payment_status === 'paid') {
-    const current = await calendar.get(m.eventId);
+    const current = sample ? null : await calendar.get(m.eventId);
     if (current && current.state === 'paid') return; // Stripe can send the same message twice: only act once
     const start = Number(m.start), hours = Number(m.hours);
     const email = m.email || session.customer_email || session.customer_details?.email || '';
@@ -492,12 +493,13 @@ async function handlePaymentEvent(type, session) {
       extendedProperties: { private: props },
     };
     let eventId = m.eventId;
-    if (current) await calendar.patch(eventId, event);
+    if (sample) { /* no calendar change */ }
+    else if (current) await calendar.patch(eventId, event);
     else eventId = (await calendar.insert({ ...event, start: { dateTime: iso(m.date, start), timeZone: TZ }, end: { dateTime: iso(m.date, start + hours), timeZone: TZ } })).id; // hold was tidied away: put the booking back
     try {
       await sendEmail({
-        to: BOOKING_NOTIFY_TO,
-        subject: `Kids party booked: ${surname(m.lastName || m.name)} - ${fmtDate(m.date)}`,
+        to: sample ? [sample.to] : BOOKING_NOTIFY_TO,
+        subject: `${sample ? sample.prefix + ' (what the bar receives) ' : ''}Kids party booked: ${surname(m.lastName || m.name)} - ${fmtDate(m.date)}`,
         intro: full ? 'A kids party has been booked online and paid in full (hire plus the returnable deposit).' : 'A kids party has been booked online and the deposit has been paid. The customer has been emailed a link to pay the hire online.',
         rows, replyTo: email || undefined,
       });
@@ -505,8 +507,8 @@ async function handlePaymentEvent(type, session) {
     if (email) {
       try {
         await sendEmail({
-          to: [email],
-          subject: `Your kids party is booked - ${fmtDate(m.date)}`,
+          to: sample ? [sample.to] : [email],
+          subject: `${sample ? sample.prefix + ' (what the customer receives) ' : ''}Your kids party is booked - ${fmtDate(m.date)}`,
           intro: `Hi ${m.firstName || ''}, thank you for booking your party at The Silverwing Bar. ${full ? `Your party is paid in full: £${m.total} hire plus the £${RULES.deposit} returnable deposit.` : `Your £${RULES.deposit} deposit has been paid and your date is secured.`}`.replace('Hi ,', 'Hi,'),
           rows: [
             ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(start + hours)} (${hours} hours)`],
@@ -529,6 +531,21 @@ async function handlePaymentEvent(type, session) {
     await calendar.remove(m.eventId);
   }
 }
+
+// One-off: sample booking emails for the owner to look at (fixed address only, made-up booking, no calendar change)
+const SAMPLE_TO = 'leecoleman2271@yahoo.com';
+let lastSample = 0;
+app.post('/api/sample-booking-emails', async (req, res) => {
+  if (!emailReady()) return res.status(503).json({ error: 'Email not set up' });
+  if (Date.now() - lastSample < 5 * 60000) return res.status(429).json({ error: 'Already sent in the last 5 minutes' });
+  lastSample = Date.now();
+  const date = '2027-01-16', start = 12, hours = 2;
+  const meta = { full: '0', eventId: 'sample', date, start: String(start), hours: String(hours), firstName: 'Sarah', lastName: 'Smith', name: 'Sarah Smith', phone: '07700 900123', email: 'sarah.smith@example.com', child: 'Ava', age: '6', guests: '20', notes: 'Could we have the tables set out for a buffet please?', total: String(hours * RULES.perHour), balance: String(hours * RULES.perHour) };
+  try {
+    await handlePaymentEvent('checkout.session.completed', { id: 'cs_sample', payment_status: 'paid', payment_intent: 'pi_SAMPLE123', metadata: meta, customer_email: meta.email }, { to: SAMPLE_TO, prefix: 'SAMPLE' });
+    res.json({ ok: true, to: SAMPLE_TO });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
 
 // ---- Hire balance: paid online in the week of the party, at least 48 hours before ----
 const LINK_KEY = crypto.createHash('sha256').update('silverwing-balance:' + (env.LINK_SECRET || env.STRIPE_SECRET_KEY || 'mock')).digest();
