@@ -263,6 +263,7 @@ form .btn{grid-column:1/-1;justify-self:start}
 <style>
 #kids-parties{background:var(--panel)}
 .warn{border:2px solid var(--brass);background:light-dark(#fbf3df,#2a2414);border-radius:12px;padding:12px 14px;font-size:15px;margin:0 0 14px}
+.warn p{margin:0}.warn p+p{margin-top:8px}
 .qlabel{margin:0 0 6px;font-weight:700}
 .choice{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
 .choice button{min-height:56px;border-radius:12px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font:700 16px Lato,sans-serif;cursor:pointer;padding:8px 10px}
@@ -321,7 +322,7 @@ form .btn{grid-column:1/-1;justify-self:start}
     </div>
     <div class="bk-box" id="kbox">
       <h3>Book a kids party</h3>
-      <div class="warn" role="note"><b>Kids parties only, up to the 12th birthday.</b> If a booking turns out not to be a kids party, we will not open the venue and the deposit will be kept.</div>
+      <div class="warn" role="note"><p><b>Kids parties only, up to the 12th birthday.</b> If a booking turns out not to be a kids party, we will not open the venue, or you will be asked to leave the venue, and you will lose your deposit.</p><p><b>The bar in the function suite will not be open for children's parties.</b> Drinks can be bought in the main bar and brought through in plastic cups.</p></div>
       <p class="qlabel">What are you booking?</p>
       <div class="choice" role="radiogroup" aria-label="What are you booking?">
         <button type="button" role="radio" aria-checked="true" id="cKids">Kids party<small>up to 12th birthday</small></button>
@@ -351,7 +352,7 @@ form .btn{grid-column:1/-1;justify-self:start}
           <label>Age they're turning<select id="k-age" required><option value="">Choose</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
           <label class="full">Number of guests (adults and children)<input id="k-guests" type="number" min="1" inputmode="numeric" required></label>
           <label class="full">Anything else? (catering, theme, etc.)<textarea id="k-notes"></textarea></label>
-          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this is a party for a child's birthday, up to their 12th birthday. I understand that if it is not a kids party, the venue will not be opened and the £50 deposit will be kept.</label>
+          <label class="full tick"><input type="checkbox" id="k-confirm"> I confirm this is a party for a child's birthday, up to their 12th birthday. I understand that if it is not a kids party, the venue will not be opened, or we will be asked to leave, and the £50 deposit will be kept. I understand the function suite bar will not be open, and drinks can be bought in the main bar and brought through in plastic cups.</label>
           <button class="btn bk" type="submit" id="kPay" style="margin-top:4px">Pay £50 deposit</button>
           <p class="err full" id="kErr" role="alert"></p>
         </form>
