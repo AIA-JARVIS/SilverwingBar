@@ -38,6 +38,9 @@ export const RULES = {
   maxDaysAhead: Number(env.PARTY_MAX_DAYS_AHEAD || 180),
   maxGuests: Number(env.PARTY_MAX_GUESTS || 120),
   holdMinutes: 30, // how long a date is held while the customer pays (Stripe minimum is 30)
+  adultDeposit: Number(env.ADULT_DEPOSIT || 200), // adult parties (booked by staff): returnable deposit, none for funerals
+  adultMinSpend: Number(env.ADULT_MIN_SPEND || 500), // minimum spend at the bar, unless we cater the buffet
+  adultMaxDaysAhead: Number(env.ADULT_MAX_DAYS_AHEAD || 365),
   phoneHoldHours: Number(env.PARTY_PHONE_HOLD_HOURS || 23), // phone bookings: slot held while the customer pays by link (Stripe allows up to 24 hours)
 };
 // Start times for a weekday (0 = Sunday): on the hour, from the earliest start until there's just room for the shortest party
@@ -66,7 +69,8 @@ function addDays(dateStr, n) {
   return d.toISOString().slice(0, 10);
 }
 const weekday = dateStr => new Date(dateStr + 'T12:00:00Z').getUTCDay();
-const fmtHour = h => (h === 12 ? '12pm' : h > 12 ? `${h - 12}pm` : `${h}am`);
+const fmtHour = h => (h === 24 ? 'midnight' : h === 12 ? '12pm' : h > 12 ? `${h - 12}pm` : `${h}am`);
+const isoH = (dateStr, hour) => (hour >= 24 ? iso(addDays(dateStr, 1), hour - 24) : iso(dateStr, hour)); // hour 24 = midnight at the end of the day
 const fmtDate = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 function bookable(dateStr) {
@@ -215,7 +219,8 @@ async function liveEvents(fromIso, toIso) {
 // A kids party = one booked on the website, or any timed entry with "kids party" in its title (e.g. added by hand).
 // Anything else in the calendar (a function, an all-day entry) blocks that whole day.
 // Customers only ever see free times, never what is booked.
-const isKidsParty = e => !e.allDay && (e.type === 'kidsparty' || /kids'?\s*party/i.test(e.summary || ''));
+const isKidsParty = e => !e.allDay && (e.type === 'kidsparty' || (e.type !== 'adultparty' && /kids'?\s*party/i.test(e.summary || '')));
+const isAdultParty = e => !e.allDay && e.type === 'adultparty';
 
 // Minutes after midnight (UK time) on date d; before that day = -Infinity, after = +Infinity
 function minutesOn(d, when) {
@@ -228,6 +233,11 @@ function minutesOn(d, when) {
 
 // The stretch of date d that event e keeps clear (kids parties: their time plus the gap either side), or null
 function clearZone(e, d) {
+  if (isAdultParty(e)) { // a kids party can come before an adult party (with the gap) but never after it
+    if (!daysCovered(e).includes(d)) return null;
+    const a = minutesOn(d, e.start) - RULES.gapHours * 60;
+    return [a, Infinity];
+  }
   if (!daysCovered(e).includes(d) && !isKidsParty(e)) return null;
   if (!isKidsParty(e)) return [-Infinity, Infinity];
   const gap = RULES.gapHours * 60;
@@ -486,6 +496,7 @@ app.get('/api/book/cancel', async (req, res) => {
 async function handlePaymentEvent(type, session, sample = null) {
   const m = session.metadata || {};
   if (!m.eventId) return;
+  if (m.kind === 'adult') return adultPaymentEvent(type, session);
   if (m.kind === 'balance') {
     if (type === 'checkout.session.completed' && session.payment_status === 'paid') return balancePaid(m.eventId, session);
     return; // an unpaid balance page closing changes nothing
@@ -686,6 +697,18 @@ async function checkParties(now = Date.now()) {
   const events = await calendar.events(iso(addDays(today, -4), 0), iso(addDays(today, 22), 0));
   for (const e of events) {
     const p = e.props || {};
+    if (p.type === 'adultparty' && p.state === 'paid' && Number(p.dep) > 0 && p.date && !p.refrem && !p.refunded) {
+      const endAt = new Date(isoH(p.date, Number(p.end))).getTime() + RULES.refundAfterHours * 3600000;
+      if (now >= endAt) {
+        try {
+          await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `Deposit refund due: ${surname(p.ln)} ${String(p.label).toLowerCase()} - ${fmtDate(p.date)}`,
+            intro: `It is now ${RULES.refundAfterHours} hours since this party finished. If there was no damage and the party did not have to be stopped, refund the £${p.dep} deposit in Stripe: open Transactions, find the payment reference below, and click Refund.`,
+            rows: [['Name', `${p.fn} ${p.ln}`], ['Party', `${p.label}, ${fmtDate(p.date)}, ${fmtHour(+p.start)} to ${fmtHour(+p.end)}`], ['Deposit payment reference', p.pi]], replyTo: p.email || undefined });
+          await calendar.patch(e.id, { extendedProperties: { private: { ...p, refrem: '1' } } });
+        } catch (err) { console.error('Adult refund reminder error', err.message); }
+      }
+      continue;
+    }
     if (p.type !== 'kidsparty' || p.state !== 'paid' || !p.date) continue;
     const start = Number(p.start), hours = Number(p.hours), name = surname(p.ln), when = `${fmtDate(p.date)}, ${fmtHour(start)} to ${fmtHour(start + hours)}`;
     try {
@@ -751,6 +774,15 @@ app.get('/api/admin/me', (req, res) => res.json({ loggedIn: isAdmin(req), passwo
 
 function bookingRow(e, now = nowMs()) {
   const p = e.props || {};
+  if (p.type === 'adultparty') {
+    const endMs = new Date(e.end).getTime(), dep = Number(p.dep) || 0;
+    return { id: e.id, kind: 'adult', label: p.label, date: p.date, start: +p.start, hours: (+p.end) - (+p.start), time: `${fmtHour(+p.start)} to ${fmtHour(+p.end)}`, title: e.summary || '',
+      name: `${p.fn || ''} ${p.ln || ''}`.trim(), email: p.email || '', mobile: p.mob || '', guests: p.guests || '', notes: p.notes || '',
+      catering: p.cat === '1', minSpend: p.cat === '1' ? 0 : RULES.adultMinSpend, deposit: dep, total: 0,
+      status: p.state === 'hold' ? 'awaiting' : 'booked', src: 'phone', by: p.by || '', past: endMs < now,
+      refundDue: p.state === 'paid' && dep > 0 && !p.refunded && endMs + RULES.refundAfterHours * 3600000 <= now,
+      refunded: !!p.refunded, payRef: p.pi || '', holdUntil: p.exp ? Number(p.exp) : null };
+  }
   const start = Number(p.start), hours = Number(p.hours);
   const fromDesc = k => ((e.description || '').match(new RegExp(`^${k}: (.*)$`, 'm')) || [])[1] || '';
   const date = p.date || londonDate(new Date(e.start));
@@ -779,7 +811,7 @@ app.get('/api/admin/bookings', needAdmin, async (req, res) => {
   try {
     const today = londonDate(new Date());
     const events = await liveEvents(iso(addDays(today, -60), 0), iso(addDays(today, RULES.maxDaysAhead + 7), 0));
-    const rows = events.filter(isKidsParty).map(e => bookingRow(e)).sort((a, b) => (a.date + String(a.start).padStart(2, '0')).localeCompare(b.date + String(b.start).padStart(2, '0')));
+    const rows = events.filter(e => isKidsParty(e) || isAdultParty(e)).map(e => bookingRow(e)).sort((a, b) => (a.date + String(a.start).padStart(2, '0')).localeCompare(b.date + String(b.start).padStart(2, '0')));
     res.json({ today, rules: { perHour: RULES.perHour, deposit: RULES.deposit }, bookings: rows });
   } catch (e) { console.error('Admin list error', e.message); res.status(502).json({ error: 'Could not read the calendar' }); }
 });
@@ -790,7 +822,8 @@ app.post('/api/admin/action', needAdmin, async (req, res) => {
   const id = clean(req.body?.id, 200), action = clean(req.body?.action, 30);
   try {
     const e = await calendar.get(id);
-    if (!e || e.props?.type !== 'kidsparty') return res.status(404).json({ error: 'Booking not found' });
+    if (!e || !['kidsparty', 'adultparty'].includes(e.props?.type)) return res.status(404).json({ error: 'Booking not found' });
+    if (e.props.type === 'adultparty' && !['depositRefunded', 'cancel'].includes(action)) return res.status(409).json({ error: 'Not for adult parties' });
     const p = e.props, name = surname(p.ln);
     const stamp = new Date().toLocaleString('en-GB', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
     if (action === 'hirePaidAtBar') {
@@ -814,6 +847,170 @@ app.post('/api/admin/action', needAdmin, async (req, res) => {
     res.json({ ok: true });
   } catch (err) { console.error('Admin action error', err.message); res.status(502).json({ error: 'Something went wrong' }); }
 });
+
+
+// ---- Adult parties (booked by staff over the phone only) ----
+// Any time the bar is open, finishing by closing time. An adult party can follow a kids party (with the gap),
+// but nothing can be booked after an adult party starts. Another adult party on the same day needs the gap either side.
+// £200 returnable deposit by Stripe link (no deposit for funerals: they go straight into the calendar).
+// Minimum spend £500 at the bar, or none if we cater the buffet.
+const ADULT_TYPES = { birthday: 'Birthday party', wedding: 'Wedding', funeral: 'Funeral', christmas: 'Christmas party', work: 'Work party', other: 'Party' };
+const openHour = d => (weekday(d) === 0 ? 11 : 9);           // Sun 11am, Mon-Sat 9am
+const closeHour = d => (weekday(d) === 6 ? 24 : 23);         // Sat midnight, Sun-Fri 11pm
+const minsOf = (d, when) => { const m = minutesOn(d, when); return m === Infinity ? 24 * 60 : m; }; // an end at midnight counts as 24:00
+
+function adultStartsFor(d, events, skipId = null) {
+  const gap = RULES.gapHours * 60, open = openHour(d), close = closeHour(d), out = {};
+  const day = events.filter(e => e.id !== skipId && daysCovered(e).includes(d));
+  if (day.some(e => !isKidsParty(e) && !isAdultParty(e))) return out; // a function or all-day entry blocks the day
+  const kids = day.filter(isKidsParty).map(e => [minutesOn(d, e.start), minsOf(d, e.end)]);
+  const adults = day.filter(isAdultParty).map(e => [minutesOn(d, e.start), minsOf(d, e.end)]);
+  for (let st = open; st < close; st++) {
+    const a = st * 60;
+    if (kids.some(([, ke]) => ke + gap > a)) continue; // a kids party would end too late (or come after)
+    let maxEnd = close * 60, ok = true;
+    for (const [as, ae] of adults) {
+      if (ae + gap <= a) continue;               // that adult party is finished well before
+      if (as - gap >= a + 60) maxEnd = Math.min(maxEnd, as - gap); // ours must end before it (with the gap)
+      else { ok = false; break; }
+    }
+    if (ok && maxEnd >= a + 60) out[st] = Math.floor(maxEnd / 60);
+  }
+  return out;
+}
+
+app.get('/api/admin/adult-availability', needAdmin, async (req, res) => {
+  const d = clean(req.query.date, 10), today = londonDate(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < today || d > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
+  try {
+    const events = await liveEvents(iso(addDays(d, -1), 0), iso(addDays(d, 2), 0));
+    res.json({ date: d, open: openHour(d), close: closeHour(d), starts: adultStartsFor(d, events), deposit: RULES.adultDeposit, minSpend: RULES.adultMinSpend });
+  } catch (e) { res.status(502).json({ error: 'Could not read the calendar' }); }
+});
+
+function adultDetails(m) {
+  const start = Number(m.start), end = Number(m.end);
+  const rows = [
+    ['Event', m.label], ['Name', `${m.firstName} ${m.lastName}`], ['Mobile', m.phone], ['Email', m.email || '-'],
+    ['Date', fmtDate(m.date)], ['Time', `${fmtHour(start)} to ${fmtHour(end)}`], ['Guests', m.guests],
+    ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar (no minimum spend)' : `Not catered: minimum spend £${RULES.adultMinSpend} at the bar`],
+    ['Deposit', Number(m.dep) ? `£${m.dep} (returnable)` : 'No deposit'],
+    ['Notes', m.notes || '-'],
+  ];
+  return rows;
+}
+const adultTitle = (m, status) => `${surname(m.lastName)} ${m.type === 'other' || m.type === 'birthday' ? 'Adult ' + m.label.toLowerCase() : m.label} - ${status}`;
+const adultTerms = dep => dep ? `Your £${dep} deposit is refunded ${RULES.refundAfterHours} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.` : null;
+
+async function adultConfirmEmails(m, ref) {
+  const rows = adultDetails(m);
+  try {
+    await sendEmail({ to: BOOKING_NOTIFY_TO, subject: `${m.label} booked: ${surname(m.lastName)} - ${fmtDate(m.date)}`,
+      intro: Number(m.dep) ? `An adult party has been booked by phone${m.by ? ` (taken by ${m.by})` : ''} and the £${m.dep} deposit has been paid.` : `A ${m.label.toLowerCase()} has been booked by phone${m.by ? ` (taken by ${m.by})` : ''}. No deposit is needed.`,
+      rows: [...rows, ...(ref ? [['Deposit payment reference', ref]] : [])], replyTo: m.email || undefined });
+  } catch (e) { console.error('Adult bar email error', e.message); }
+  if (m.email) {
+    try {
+      await sendEmail({ to: [m.email], subject: `Your booking is confirmed - ${fmtDate(m.date)}`,
+        intro: `Hi ${m.firstName}, thank you for booking with The Silverwing Bar. Your ${m.label.toLowerCase()} is confirmed${Number(m.dep) ? ` and your £${m.dep} deposit has been paid` : ''}.`,
+        rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(+m.start)} to ${fmtHour(+m.end)}`], ['Guests', m.guests],
+          ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar' : `Minimum spend of £${RULES.adultMinSpend} at the bar`],
+          ...(Number(m.dep) ? [['Your deposit', adultTerms(m.dep)]] : [])], replyTo: ENQUIRY_TO });
+    } catch (e) { console.error('Adult customer email error', e.message); }
+  }
+}
+
+function adultProps(m, state, extra = {}) {
+  return { type: 'adultparty', state, atype: m.type, label: m.label.slice(0, 60), fn: m.firstName.slice(0, 40), ln: m.lastName.slice(0, 40), email: (m.email || '').slice(0, 120),
+    mob: m.phone.slice(0, 30), date: m.date, start: String(m.start), end: String(m.end), guests: String(m.guests), cat: m.catering, dep: String(m.dep),
+    notes: (m.notes || '').slice(0, 300), src: 'phone', ...(m.by ? { by: m.by.slice(0, 40) } : {}), ...extra };
+}
+
+app.post('/api/admin/book-adult', needAdmin, async (req, res) => {
+  if (!calendar.ready()) return res.status(503).json({ error: 'The calendar is not connected' });
+  const b = req.body || {}, today = londonDate(new Date());
+  const type = ADULT_TYPES[b.type] ? b.type : null;
+  const label = type === 'other' ? (clean(b.otherType, 40) || 'Party') : ADULT_TYPES[type];
+  const m = { kind: 'adult', type, label, date: clean(b.date, 10), start: Number(b.start), end: Number(b.end), firstName: clean(b.firstName, 40), lastName: clean(b.lastName, 40),
+    email: clean(b.email, 120), phone: clean(b.mobile, 30), guests: Number(b.guests), notes: clean(b.notes, 300), catering: b.catering === true ? '1' : '0', by: clean(b.takenBy, 40) };
+  const funeral = type === 'funeral';
+  m.dep = funeral ? 0 : RULES.adultDeposit;
+  if (!type) return res.status(400).json({ error: 'Choose the type of event' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(m.date) || m.date < today || m.date > addDays(today, RULES.adultMaxDaysAhead)) return res.status(400).json({ error: 'Choose a date from today up to a year ahead' });
+  if (!m.firstName || !m.lastName) return res.status(400).json({ error: 'Enter the first and last name' });
+  if (!/^[+\d][\d\s()-]{8,}$/.test(m.phone)) return res.status(400).json({ error: 'Enter a valid mobile number' });
+  if ((!funeral || m.email) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m.email)) return res.status(400).json({ error: funeral ? 'Check the email address' : 'Enter an email address: the deposit link is sent there' });
+  if (!Number.isInteger(m.guests) || m.guests < 1 || m.guests > RULES.maxGuests) return res.status(400).json({ error: `Enter the number of guests (1 to ${RULES.maxGuests})` });
+  try {
+    const events = await liveEvents(iso(addDays(m.date, -1), 0), iso(addDays(m.date, 2), 0));
+    const starts = adultStartsFor(m.date, events);
+    if (!Number.isInteger(m.start) || !Number.isInteger(m.end) || !(starts[m.start] >= m.end) || m.end <= m.start) return res.status(409).json({ error: 'That time is not free. Pick another.' });
+    const rows = adultDetails(m);
+    const holdMs = RULES.phoneHoldHours * 3600000, exp = Date.now() + holdMs;
+    const ev = await calendar.insert({
+      summary: funeral ? adultTitle(m, 'BOOKED') : `HOLD - ${adultTitle(m, 'awaiting deposit')}`,
+      description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''}`, ...rows.map(([k, v]) => `${k}: ${v}`), ...(funeral ? [] : ['', `Status: waiting for the £${m.dep} deposit. This hold is removed automatically if not paid within ${RULES.phoneHoldHours} hours.`])].join('\n'),
+      start: { dateTime: isoH(m.date, m.start), timeZone: TZ }, end: { dateTime: isoH(m.date, m.end), timeZone: TZ },
+      status: funeral ? 'confirmed' : 'tentative',
+      extendedProperties: { private: adultProps(m, funeral ? 'paid' : 'hold', funeral ? {} : { exp: String(exp) }) },
+    });
+    // Double booking guard: check again with this entry in place; the earlier entry wins
+    const after = await liveEvents(iso(addDays(m.date, -1), 0), iso(addDays(m.date, 2), 0));
+    const mine = after.find(e => e.id === ev.id);
+    const rivals = after.filter(e => e.id !== ev.id && daysCovered(e).includes(m.date) && (!mine || e.created <= mine.created));
+    if (!(adultStartsFor(m.date, rivals)[m.start] >= m.end)) { await calendar.remove(ev.id); return res.status(409).json({ error: 'That time has just been taken. Pick another.' }); }
+    if (funeral) {
+      await adultConfirmEmails(m, null);
+      return res.json({ booked: true, emailed: !!m.email && emailReady() });
+    }
+    const meta = { kind: 'adult', eventId: ev.id, date: m.date };
+    let url;
+    if (MOCK) {
+      const id = 'mock_' + crypto.randomUUID();
+      mockSessions.set(id, { id, metadata: meta, customer_email: m.email, status: 'open', amount_total: m.dep * 100 });
+      url = `${SITE_URL}/mock-checkout?session=${id}`;
+    } else {
+      try {
+        const session = await stripe.checkout.sessions.create({
+          mode: 'payment', customer_email: m.email,
+          line_items: [{ quantity: 1, price_data: { currency: 'gbp', unit_amount: m.dep * 100, product_data: { name: `${m.label} deposit (returnable) - The Silverwing Bar`, description: `${fmtDate(m.date)}, ${fmtHour(m.start)} to ${fmtHour(m.end)}. ${adultTerms(m.dep)}` } } }],
+          metadata: meta, payment_intent_data: { metadata: meta, description: `${m.label} deposit ${m.date}` },
+          expires_at: Math.floor(exp / 1000) + 60,
+          success_url: `${SITE_URL}/booking-confirmed.html?session={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${SITE_URL}/`,
+        });
+        url = session.url;
+        await calendar.patch(ev.id, { extendedProperties: { private: adultProps(m, 'hold', { exp: String(exp), session: session.id }) } });
+      } catch (e) { await calendar.remove(ev.id).catch(() => {}); throw e; }
+    }
+    let emailed = false;
+    try {
+      await sendEmail({ to: [m.email], subject: `Pay your deposit to secure your booking - ${fmtDate(m.date)}`,
+        intro: `Hi ${m.firstName}, thank you for booking your ${m.label.toLowerCase()} at The Silverwing Bar. Please pay the £${m.dep} deposit using the secure Stripe link below to secure your date. Your booking is only confirmed once the deposit is paid, and the link stops working after ${RULES.phoneHoldHours} hours.`,
+        rows: [['Date', fmtDate(m.date)], ['Time', `${fmtHour(m.start)} to ${fmtHour(m.end)}`], ['Guests', m.guests],
+          ['Buffet', m.catering === '1' ? 'Catered by The Silverwing Bar' : `Minimum spend of £${RULES.adultMinSpend} at the bar`],
+          ['Deposit to pay', `£${m.dep} (returnable)`], ['Your deposit', adultTerms(m.dep)], ['Pay securely with Stripe', url]], replyTo: ENQUIRY_TO });
+      emailed = true;
+    } catch (e) { console.error('Adult link email error', e.message); }
+    res.json({ url, amount: m.dep, emailed });
+  } catch (e) { console.error('Adult booking error', e.message); res.status(502).json({ error: 'Something went wrong' }); }
+});
+
+async function adultPaymentEvent(type, session) {
+  const id = session.metadata?.eventId;
+  const e = await calendar.get(id);
+  if (type === 'checkout.session.expired') { if (e && e.props?.state !== 'paid') await calendar.remove(id); return; }
+  if (type !== 'checkout.session.completed' || session.payment_status !== 'paid') return;
+  if (!e || e.props?.state === 'paid') return; // already done (or the hold was removed: the bar is told below via Stripe)
+  const p = e.props, ref = session.payment_intent || session.id;
+  const m = { type: p.atype, label: p.label, firstName: p.fn, lastName: p.ln, email: p.email, phone: p.mob, date: p.date, start: p.start, end: p.end, guests: p.guests, catering: p.cat, dep: p.dep, notes: p.notes, by: p.by };
+  await calendar.patch(id, {
+    summary: adultTitle(m, 'DEPOSIT PAID'), status: 'confirmed',
+    description: [`${m.label} booked by phone${m.by ? ` (taken by ${m.by})` : ''} - deposit PAID`, ...adultDetails(m).map(([k, v]) => `${k}: ${v}`), `Deposit payment reference: ${ref}`].join('\n'),
+    extendedProperties: { private: { ...p, state: 'paid', pi: String(ref).slice(0, 100), exp: '' } },
+  });
+  await adultConfirmEmails(m, ref);
+}
 
 // ---- Mock checkout page (test mode only) ----
 if (MOCK) {
@@ -867,6 +1064,12 @@ app.get('/api/booking', async (req, res) => {
     if (MOCK) s = mockSessions.get(id);
     else if (id.startsWith('cs_')) s = await stripe.checkout.sessions.retrieve(id);
     if (!s || s.payment_status !== 'paid') return res.status(404).json({ error: 'Booking not found' });
+    if (s.metadata?.kind === 'adult') {
+      const e = await calendar.get(s.metadata.eventId).catch(() => null), p = e?.props;
+      if (!p) return res.status(404).json({ error: 'Booking not found' });
+      return res.json({ adult: true, label: p.label, date: fmtDate(p.date), time: `${fmtHour(+p.start)} to ${fmtHour(+p.end)}`, guests: p.guests, deposit: Number(p.dep),
+        buffet: p.cat === '1' ? 'Buffet catered by The Silverwing Bar' : `Minimum spend of £${RULES.adultMinSpend} at the bar`, refundAfterHours: RULES.refundAfterHours, email: p.email });
+    }
     const m = s.metadata, start = Number(m.start), hours = Number(m.hours);
     const ev = m.eventId ? await calendar.get(m.eventId).catch(() => null) : null;
     res.json({ date: fmtDate(m.date), time: `${fmtHour(start)} to ${fmtHour(start + hours)}`, hours, child: m.child, guests: m.guests, deposit: RULES.deposit, total: Number(m.total), full: m.full === '1', deadline: fmtDeadline(m.date, start), refundAfterHours: RULES.refundAfterHours, payLink: ev ? (ev.props?.plu || payLink(m.eventId)) : null, email: s.customer_email || s.customer_details?.email });

@@ -22,7 +22,7 @@ a.btn{display:inline-flex;align-items:center;min-height:46px;padding:0 22px;bord
   <div class="sum" id="sum" hidden></div>
   <div class="mail" role="status"><b>Please check your emails.</b> We have sent your booking confirmation to <b id="em">your email address</b>. If you can't see it, check your <b>junk or spam folder</b>.</div>
   <p id="terms" hidden></p>
-  <p><b>Please remember:</b> the function suite bar is not open for children's parties. Drinks can be bought in the main bar and brought through in plastic cups.</p>
+  <p id="kidsNote"><b>Please remember:</b> the function suite bar is not open for children's parties. Drinks can be bought in the main bar and brought through in plastic cups.</p>
   <p>If you need to change anything, call us on <b>0131 443 3599</b> or message us on Facebook.</p>
   <p><a class="btn" href="/">Back to The Silverwing Bar</a></p>
 </main>
@@ -34,6 +34,14 @@ if(id)fetch('/api/booking?session='+encodeURIComponent(id)).then(r=>r.ok?r.json(
   if(!b)return;
   if(b.email)document.getElementById('em').textContent=b.email;
   const el=document.getElementById('sum');el.hidden=false;
+  if(b.adult){
+    document.getElementById('kidsNote').hidden=true;
+    document.querySelector('h1').textContent='Your booking is confirmed!';
+    el.innerHTML=`<span><b>${esc(b.label)}</b></span><span><b>${esc(b.date)}</b></span><span>${esc(b.time)} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> (returnable)</span><span>${esc(b.buffet)}</span>`;
+    const t=document.getElementById('terms');t.hidden=false;
+    t.innerHTML=`<b>Your deposit:</b> the £${esc(b.deposit)} deposit is refunded ${esc(b.refundAfterHours)} hours after the party finishes, as long as there is no damage and the party did not have to be stopped for any reason.`;
+    return;
+  }
   el.innerHTML=`<span><b>${esc(b.date)}</b></span><span>${esc(b.time)}${b.child?` · ${esc(b.child)}'s party`:''} · ${esc(b.guests)} guests</span><span>Deposit paid: <b>£${esc(b.deposit)}</b> (returnable)</span>`+
     (b.full?`<span>Hire paid: <b>£${esc(b.total)}</b> · Paid in full</span>`:`<span>Hire to pay: <b>£${esc(b.total)}</b>, in the week of your party</span>`);
   const t=document.getElementById('terms');t.hidden=false;

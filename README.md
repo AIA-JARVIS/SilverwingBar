@@ -46,3 +46,9 @@ If any of the main settings are missing, the site still works and the booking bo
 - Bookings: every kids party from Lisa's calendar with its status (awaiting payment, deposit paid, paid in full, hire not paid), contact buttons, and actions: hire paid at the bar, resend pay link, deposit refunded, cancel.
 - Phone booking: same rules and live availability as the website. The customer is emailed a Stripe payment link (deposit or full); the time is held for 23 hours (PARTY_PHONE_HOLD_HOURS) and goes in the calendar as a normal booking once paid. The link can also be sent by text or WhatsApp.
 - Test: MOCK=1 PORT=3457 SITE_URL=http://localhost:3457 node server.js, then node test-admin.js
+
+## Adult parties (staff phone tab only)
+- Types: birthday, wedding, funeral, Christmas, work party, other. Any time the bar is open (Mon-Sat from 9am, Sun from 11am), finishing by closing (11pm, midnight on Saturdays). Bookable from today up to a year ahead.
+- £200 returnable deposit by Stripe link (ADULT_DEPOSIT), refunded 24 hours after if no damage. Funerals: no deposit, straight into the calendar.
+- Minimum spend £500 at the bar (ADULT_MIN_SPEND), or none if we cater the buffet.
+- Same day: an adult party can follow a kids party (2 hour gap), but no kids party can be booked after an adult party starts. Two adult parties need the 2 hour gap between them.

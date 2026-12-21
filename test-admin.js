@@ -88,6 +88,55 @@ await pg.click('#tabList'); await pg.click('[data-f="awaiting"]'); await pg.wait
 await pg.click('[data-a="cancel"]'); await pg.waitForTimeout(600);
 check(!(await events()).some(e => (e.summary || '').includes('Ford')), 'Cancelling removes it from the calendar');
 
+// ---- Adult parties ----
+const post = (path, body) => pg.evaluate(async ([path, body]) => { const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, j: await r.json() }; }, [path, body]);
+const aget = path => pg.evaluate(async path => (await fetch(path)).json(), path);
+// Day with Kelly's kids party 12-3pm: adult can only start from 5pm (2 hour gap)
+let aav = await aget('/api/admin/adult-availability?date=' + day);
+check(Math.min(...Object.keys(aav.starts).map(Number)) === 17, 'After a 12-3pm kids party, an adult party can start from 5pm');
+// Book an adult birthday through the screen
+await pg.click('#tabNew'); await pg.click('[data-m="adult"]');
+await pg.selectOption('#a-type', 'birthday');
+await pg.fill('#a-date', day); await pg.dispatchEvent('#a-date', 'change'); await pg.waitForSelector('#aStarts [data-s="19"]:not([disabled])');
+check(await pg.$eval('#aStarts [data-s="16"]', b => b.disabled), '4pm is not offered (too close to the kids party)');
+await pg.click('#aStarts [data-s="19"]'); await pg.click('#aEnds [data-h="23"]');
+await pg.fill('#a-first', 'Gary'); await pg.fill('#a-last', 'Taylor'); await pg.fill('#a-email', 'gary@example.com'); await pg.fill('#a-mobile', '07700 900321'); await pg.fill('#a-guests', '60'); await pg.fill('#a-by', 'Lisa');
+check((await pg.textContent('#aSum')).includes('£500') && (await pg.textContent('#aBook')).includes('£200'), 'Summary shows £500 minimum spend and £200 deposit');
+await pg.screenshot({ path: '/tmp/admin-adult.png', fullPage: true });
+await pg.click('#aBook'); await pg.waitForSelector('#nDone:not([hidden])');
+let gary = (await events()).find(e => (e.summary || '').includes('Taylor'));
+check(gary && gary.summary === 'HOLD - Taylor Adult birthday party - awaiting deposit', 'Calendar holds it: "HOLD - Taylor Adult birthday party - awaiting deposit"');
+const gm = (await emails()).find(m => m.to.includes('gary@example.com') && /Pay your deposit/.test(m.subject));
+check(gm && /£200/.test(gm.text) && /Minimum spend of £500/.test(gm.text) && /refunded 24 hours/.test(gm.text), 'Customer emailed the £200 deposit link with minimum spend and refund terms');
+await fetch(B + '/mock-checkout/pay?session=' + gm.text.match(/session=(mock_[\w-]+)/)[1], { method: 'POST', redirect: 'manual' });
+gary = (await events()).find(e => e.id === gary.id);
+check(gary.summary === 'Taylor Adult birthday party - DEPOSIT PAID', 'Once paid: "Taylor Adult birthday party - DEPOSIT PAID"');
+check((await emails()).some(m => m.to.includes('gary@example.com') && /Your booking is confirmed/.test(m.subject)) && (await emails()).some(m => /Birthday party booked: Taylor/.test(m.subject)), 'Customer and bar both get confirmations');
+r = await fetch(B + '/api/booking?session=' + gm.text.match(/session=(mock_[\w-]+)/)[1]);
+check((await r.json()).adult === true, 'Confirmation page knows it is an adult booking');
+// Funeral: straight into the calendar, no deposit; kids can go before it but not after
+const day3 = Object.keys(av).find(d => d > day2 && av[d][9] >= 4 && av[d][16] >= 2);
+r = await post('/api/admin/book-adult', { type: 'funeral', catering: true, date: day3, start: 15, end: 18, firstName: 'Ann', lastName: 'Morgan', email: '', mobile: '07700 900654', guests: 40 });
+check(r.status === 200 && r.j.booked, 'Funeral booked with no deposit');
+check((await events()).some(e => e.summary === 'Morgan Funeral - BOOKED'), 'Funeral goes straight in the calendar: "Morgan Funeral - BOOKED"');
+const kd = (await get('/api/availability?month=' + day3.slice(0, 7))).dates[day3];
+check(Object.keys(kd).join() === '9,10,11' && kd[9] === 4 && kd[11] === 2, 'Website: kids parties only before the funeral (must finish by 1pm), none after');
+aav = await aget('/api/admin/adult-availability?date=' + day3);
+check(aav.starts[12] === 13 && !aav.starts[14] && aav.starts[20] >= 23 && !aav.starts[19], 'Another adult party fits before (ending 1pm) or after (from 8pm) with the 2 hour gap');
+r = await post('/api/admin/book-adult', { type: 'work', catering: false, date: day3, start: 16, end: 20, firstName: 'X', lastName: 'Clash', email: 'x@example.com', mobile: '07700 900111', guests: 10 });
+check(r.status === 409, 'Clashing adult booking is refused');
+// Dashboard
+await pg.click('#tabList'); await pg.click('[data-f="upcoming"]'); await pg.click('#refresh'); await pg.waitForFunction(() => /Funeral/.test(document.querySelector('#list').textContent));
+const lt = await pg.textContent('#list');
+check(/Gary Taylor/.test(lt) && /Minimum spend: £500/.test(lt) && /Ann Morgan/.test(lt) && /No deposit/.test(lt) && /we're catering/.test(lt), 'Dashboard lists adult parties with minimum spend, catering and deposit');
+await pg.screenshot({ path: '/tmp/admin-list2.png', fullPage: true });
+// refund reminder for the adult deposit
+const gEnd = new Date(`${day}T23:00:00Z`).getTime() + 25 * 3600000;
+await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date(gEnd).toISOString() }) });
+check((await emails()).some(m => /Deposit refund due: Taylor/.test(m.subject) && /£200/.test(m.text)), 'Bar reminded to refund the £200 deposit 24 hours after');
+check(!(await emails()).some(m => /Deposit refund due: Morgan/.test(m.subject)), 'No refund reminder for a funeral (no deposit)');
+await fetch(B + '/mock/tick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ now: new Date().toISOString() }) });
+
 check(errs.length === 0, 'No page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
 await b.close();
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');
